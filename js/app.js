@@ -4,6 +4,7 @@ import { Dashboard } from './dashboard.js';
 import { Navigation } from './navigation.js';
 import { Blog } from './blog.js';
 import { Gallery } from './gallery.js';
+import { Models } from './models.js';
 
 /**
  * @module app
@@ -14,11 +15,12 @@ import { Gallery } from './gallery.js';
  * @requires module:navigation
  * @requires module:blog
  * @requires module:gallery
+ * @requires module:models
  */
 
 ('use strict');
 
-const TABS = ['dashboard', 'nav', 'blog', 'gallery'];
+const TABS = ['dashboard', 'nav', 'blog', 'gallery', 'models'];
 let _currentTab = 'dashboard';
 
 let $tabBar, $sections, $bottomNav;
@@ -32,6 +34,8 @@ function _loadTabData(tabId) {
         Blog.fetchArticles();
     } else if (tabId === 'gallery' && !Gallery.hasImages()) {
         Gallery.fetchImages();
+    } else if (tabId === 'models' && !Models.hasModels()) {
+        Models.fetchModels();
     }
 }
 
@@ -49,6 +53,9 @@ function _switchTab(tabId) {
     // Dashboard 按 Tab 启停：离开/进入时控制轮询
     if (_currentTab === 'dashboard') Dashboard.onTabLeave();
     if (tabId === 'dashboard') Dashboard.onTabEnter();
+
+    // 模型 tab 离开时中止在途检测（一次性动作无 onTabEnter，进入即触发会违背"仅按钮触发"）
+    if (_currentTab === 'models') Models.onTabLeave();
 
     if ($tabBar) {
         $tabBar.querySelectorAll('.tab-btn').forEach(function (btn) {
@@ -215,6 +222,7 @@ function _init() {
     Navigation.init();
     Blog.init();
     Gallery.init();
+    Models.init();
 
     if ($tabBar) {
         $tabBar.addEventListener('click', _onTabClick);

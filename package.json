@@ -8,7 +8,8 @@
     "lint:css": "stylelint \"css/src/**/*.css\" \"css/src/*.css\"",
     "lint:sh": "shellcheck -S error cron.sh gen_index.sh css/build.sh",
     "lint": "npm run lint:js && npm run lint:css && npm run lint:sh",
-    "format": "prettier --write \"js/**/*.js\" \"js/*.js\" \"css/src/**/*.css\" \"css/src/*.css\""
+    "format": "prettier --write \"js/**/*.js\" \"js/*.js\" \"css/src/**/*.css\" \"css/src/*.css\"",
+    "test": "node js/models-core.test.mjs && node js/models.integration.test.mjs && node js/models.runtime.test.mjs && node js/tikz-renderer.test.mjs"
   },
   "devDependencies": {
     "eslint": "^8.0.0",

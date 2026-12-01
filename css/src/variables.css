@@ -43,4 +43,14 @@
 
     /* 过渡 */
     --transition: 0.2s cubic-bezier(0.2, 0.9, 0.4, 1);
+
+    /* 状态色（模型可用性检测徽标/汇总：成功、危险、警告、中性，成对的文字色+背景色） */
+    --color-success: #1f8a3d;
+    --color-success-bg: rgba(52, 168, 83, 0.14);
+    --color-danger: #d93036;
+    --color-danger-bg: rgba(229, 72, 77, 0.12);
+    --color-warning: #b97500;
+    --color-warning-bg: rgba(245, 166, 35, 0.16);
+    --color-neutral: #6e6e73;
+    --color-neutral-bg: rgba(142, 142, 147, 0.14);
 }

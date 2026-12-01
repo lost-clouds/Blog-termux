@@ -19,6 +19,16 @@ body.dark {
     --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.4);
     --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
 
+    /* 状态色（模型检测徽标用）：深色下文字亮度上调、背景染色加深以保证对比度 */
+    --color-success: #30d158;
+    --color-success-bg: rgba(48, 209, 88, 0.16);
+    --color-danger: #ff6b6b;
+    --color-danger-bg: rgba(248, 81, 73, 0.16);
+    --color-warning: #ffd60a;
+    --color-warning-bg: rgba(245, 166, 35, 0.18);
+    --color-neutral: #aeaeb2;
+    --color-neutral-bg: rgba(174, 174, 178, 0.14);
+
     background: radial-gradient(circle at 10% 20%, #1c1c1e, #0d0d0f);
 }
 

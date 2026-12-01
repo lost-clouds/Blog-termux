@@ -3,7 +3,7 @@
 [简体中文](README_ZH.md) | [English](README.md)
 
 > 纯静态单页面应用，Nginx 驱动，**零后端运行时**（无 PHP/Node.js/Python）。
-> 集成仪表盘、服务导航、Markdown 博客、图片画廊四大模块，自适应 PC/平板/手机。
+> 集成仪表盘、服务导航、Markdown 博客、图片画廊、模型可用性检测五大模块，自适应 PC/平板/手机。
 
 ![仪表盘 + 导航](example/example.png)
 ![博客三栏布局 — 浅色](example/example0.png)
@@ -20,6 +20,7 @@
 | 🧭 **服务导航** | 可配置的分组服务卡片，一键跳转 |
 | 📝 **Markdown 博客** | 三栏 Hugo Book 风格阅读器，内联渲染 + ToC + KaTeX 数学公式 + TikZ 图表 + Mermaid 图表 |
 | 🖼️ **图片画廊** | 网格展示 + 搜索 + 灯箱 |
+| 🤖 **模型可用性** | CLIProxyAPI `/v1/models` 列表，按钮触发可用性 + 响应时间探测 |
 | 🌙 **深色模式** | 一键切换，自动保存偏好 |
 | 📡 **离线可用** | Service Worker 缓存策略，文章/图片离线可读 |
 | 🛡️ **安全** | 五层 HTML 白名单、URL 安全验证、用户内容转义 |
@@ -74,14 +75,15 @@ index.html (SPA 唯一入口)
   │
   ├─ header ─── 品牌标题 + 主题切换按钮
   │
-  ├─ tab-bar ── [仪表盘] [导航] [博客] [图库]
+  ├─ tab-bar ── [仪表盘] [导航] [博客] [图库] [模型]
   │             PC/平板顶部 | 手机底部固定
   │
-  ├─ 内容区 (4 个 section，同时显示 1 个)
+  ├─ 内容区 (5 个 section，同时显示 1 个)
   │   ├── #sec-dashboard    8 张卡片：设备 / CPU / 内存 / 储存 / 网络 / 电池 / 服务 / 运行时间
   │   ├── #sec-nav          服务分组卡片 + 搜索过滤
   │   ├── #sec-blog         三栏：文章目录 | 内联渲染 | ToC，HTML 文章新标签页打开
-  │   └── #sec-gallery      图片网格 + 搜索 + 灯箱
+  │   ├── #sec-gallery      图片网格 + 搜索 + 灯箱
+  │   └── #sec-models       模型列表 + 按钮触发的可用性/响应时间探测
   │
   └─ lightbox ─── Markdown 图片 + 画廊共享
 ```
@@ -94,6 +96,8 @@ main.js  →  app.js  →  theme.js, utils.js, lightbox.js
                     →  navigation.js  (utils.js, constants.js)
                     →  blog.js        (utils.js, md-viewer.js, constants.js)
                     →  gallery.js     (utils.js, lightbox.js, constants.js)
+                    →  models.js      (constants.js, models-core.js)
+                    →  models-core.js (纯逻辑 — 解析/分类/并发，无 DOM 依赖)
                     →  md-viewer.js   (utils.js, sanitizer.js, footnotes.js, lightbox.js, constants.js)
                     →  mermaid-renderer.js (constants.js)
                     →  tikz-renderer.js   (转发到 tikz/* — 无外部依赖)
@@ -144,7 +148,7 @@ Blog-termux/
 │       ├── base.css            #   重置 + 排版
 │       ├── layout.css          #   页面布局
 │       ├── responsive.css      #   响应式断点
-│       ├── components/         #   10 个组件样式
+│       ├── components/         #   12 个组件样式
 │       └── themes/dark.css     #   深色模式覆盖
 │
 ├── js/                         # ES Modules（入口 + 业务 + tikz/ 子模块）
@@ -160,6 +164,8 @@ Blog-termux/
 │   ├── navigation.js           #   服务导航
 │   ├── blog.js                 #   文章列表 + 内联渲染
 │   ├── gallery.js              #   图片画廊
+│   ├── models.js               #   模型可用性检测（tab 插件）
+│   ├── models-core.js          #   探测逻辑：解析/分类/有界并发
 │   ├── mermaid-renderer.js      #   Mermaid 图表渲染
 │   ├── md-viewer.js            #   Markdown 渲染引擎
 │   ├── tikz-renderer.js         #   TikZ → SVG 入口（转发到 js/tikz/*）
@@ -212,7 +218,7 @@ Blog-termux/
 
 | 模块 | 职责 | 依赖 | 关键实现 |
 |------|------|------|----------|
-| `app.js` | 启动、标签路由、键盘导航、SW 注册 | 全部模块 | 有序初始化，首次访问懒加载博客/画廊 |
+| `app.js` | 启动、标签路由、键盘导航、SW 注册 | 全部模块 | 有序初始化，首次访问懒加载博客/画廊/模型 |
 | `theme.js` | 浅色/深色切换 | — | `localStorage` 持久化，`prefers-color-scheme` 回退 |
 | `utils.js` | 共享工具 | — | `escapeHtml`、`getSafeUrl`（白名单）、`fetchIndexOrAutoindex`（双源加载） |
 | `constants.js` | 路径注册 | — | 所有 API 路由 + 库路径集中管理 |
@@ -223,6 +229,8 @@ Blog-termux/
 | `navigation.js` | 服务导航 | `utils.js`, `constants.js` | `config.json` 分组渲染，250ms 防抖搜索 |
 | `blog.js` | 博客阅读器 | `utils.js`, `md-viewer.js`, `constants.js` | 三栏布局，`Promise.allSettled` 双目录，请求 ID 竞态防护 |
 | `gallery.js` | 图片画廊 | `utils.js`, `lightbox.js`, `constants.js` | 缩略图网格，懒加载，250ms 防抖搜索 |
+| `models.js` | 模型可用性检测（tab 插件） | `constants.js`, `models-core.js` | 仅按钮触发，行状态实时更新，250ms 防抖搜索 + 状态筛选，请求 ID 竞态防护 |
+| `models-core.js` | 探测逻辑（纯函数，无 DOM） | — | `parseModelsResponse` / `extractErrorMessage` / `formatDuration` / 有界并发 `probeAllModels`，fetcher 可注入 |
 | `md-viewer.js` | Markdown 渲染引擎 | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `constants.js` | 完整管道：脚注 → 数学 → marked → 清理 → 图片路径 → 锚点 → Mermaid → TikZ → KaTeX |
 | `mermaid-renderer.js` | Mermaid 图表渲染 | `constants.js` | 懒加载 Mermaid → SVG，语法错误优雅降级 |
 | `tikz-renderer.js` | 基础 TikZ → SVG 渲染（入口） | `tikz/*`（14 个模块） | 零依赖客户端 TikZ 解析，支持节点、带箭头连线、圆、矩形、网格（对角端点、`step=N`、`\fill … grid`）、贝塞尔曲线、圆弧、函数曲线、`\foreach` 循环（含 `{a,b,...,z}` 中置省略号步长、遍历 `\coordinate` 名称的字符串循环变量）、`\pgfmathsetmacro`、颜色混合（`red!40!blue`）、KaTeX 数学节点、路径行内 `node[...]` 标签（`node[midway]` / `node[above right]` / `at (x,y)`）、**相对定位**（`below=of X` / `right=2.5cm of X` / `xshift` / `yshift`）、**样式定义**（`X/.style={…}`）、**节点锚点引用**（`at (X.south west)`）与 `$...$ 坐标运算`、最小尺寸（`minimum width/height`）。固定缩放：1 TikZ 单位 = 32px。逻辑已拆分到 `js/tikz/`，便于维护 |
@@ -304,6 +312,21 @@ Hugo Book 风格三栏布局。`Promise.allSettled` 同时获取 Markdown + HTML
 
 读取 `config.json`，按分组渲染服务卡片。搜索匹配 `name`、`subtitle`、`tag`，250ms 防抖。URL 经 `Utils.getSafeUrl()` 安全验证 — 不安全 URL 渲染为不可点击的 `<div>`。外部链接使用 `target="_blank" rel="noopener"`。
 
+#### models.js — 模型可用性检测
+
+在第 5 个标签页渲染 CLIProxyAPI（OpenAI 兼容）的模型列表，**仅在点击按钮时**探测可用性 — 无轮询、无 cron。凭据取自 `config.json` → `proxyApi.baseUrl` / `proxyApi.apiKey`。
+
+每次探测发起 `POST /v1/chat/completions`（`max_tokens: 1`），按结果分类：
+
+| 结果 | 判定条件 | 行内展示 |
+|------|---------|---------|
+| ✅ 可用 | HTTP 200 | 响应时间，如 `312ms` / `6.7s` |
+| ❌ 不可用 | HTTP 4xx/5xx | 状态码 + 错误摘要 |
+| 🟡 超时 | 30 秒内无响应 | `> 30000ms` |
+| ⚪ 不可达 | 网络层失败 | 错误信息 |
+
+列表中存在不等于可用，因此每个模型都会被真实调用一次。并发上限 6 + 单请求 30 秒超时，使 56 个模型的整轮检测控制在数分钟内，且每完成一个即增量刷新该行。再次点击按钮会中止在途轮次并重新开始；离开标签页则全部中止。解析、分类与调度位于 `models-core.js`（零 DOM 访问），由 `node js/models-core.test.mjs` 覆盖。
+
 ---
 
 ## 📋 部署教程
@@ -383,6 +406,31 @@ nginx -t && nginx -s reload
 
 修改后刷新页面即可生效。
 
+### 5. 配置模型检测（可选）
+
+在同一个 `config.json` 中增加 `proxyApi` 节点：
+
+```json
+{
+  "proxyApi": {
+    "baseUrl": "http://127.0.0.1:8317/v1",
+    "apiKey": "sk-cli-proxy-api-01"
+  }
+}
+```
+
+| 字段 | 说明 |
+|------|------|
+| `baseUrl` | CLIProxyAPI 根地址（以 `/v1` 结尾），也可写同源路径如 `/proxy-api/v1` |
+| `apiKey` | 以 `?key=` 形式传递的密钥（本部署接受的格式） |
+
+**跨设备访问已自动处理。** 从其他设备打开页面时（例如 `http://otserver.local:7443`），浏览器会把
+配置里的 `127.0.0.1` 解析成**用户自己那台设备**并报 `NetworkError`。因此页面会把回环地址
+（`127.0.0.1` / `localhost` / `::1`）自动改写为页面所在的 host，端口与路径保持不变，工具栏会显示
+实际生效的地址。显式配置的非回环地址不会被改写，所以「API 部署在另一台机器」依然可用。
+前提是 CLIProxyAPI 监听在局域网（`0.0.0.0` 而非仅 loopback），且 CORS 允许页面来源
+（其默认返回 `Access-Control-Allow-Origin: *`）。
+
 ### 添加内容
 
 | 内容类型 | 放入目录 | 发现方式 |
@@ -405,6 +453,7 @@ nginx -t && nginx -s reload
 | 搜索文章 | 「博客」标签 → 搜索框输入 → 类型过滤 |
 | 阅读文章 | 点击文章 → 正文内联渲染 + 自动生成目录 |
 | 浏览图片 | 「图库」标签 → 搜索或滚动 → 点击灯箱放大 |
+| 检测模型可用性 | 「模型」标签 → 点击 ▶ 检测可用性 → 行内实时更新状态与响应时间 |
 | 快捷键 | `←` `→` 切换标签，`Home` `End` 跳转首/末，`ESC` 关闭灯箱 |
 
 ---
@@ -459,6 +508,7 @@ ps aux | grep crond                     # cron 是否运行？
 npm install     # 安装开发依赖
 npm run lint    # JS/CSS/Shell 代码检查
 npm run format  # 自动格式化
+npm test        # Node 测试套件（模型探测 + 集成契约 + 运行时 + tikz）
 ```
 
 ### CI 工作流
@@ -482,6 +532,7 @@ npm run format  # 自动格式化
 | 🌙 主题 | CSS 自定义属性 + `body.dark` 切换，系统偏好自动检测 |
 | 📱 响应式 | 3 断点（1024px / 639px / 400px），顶部标签 → 底部导航 |
 | ⚡ 性能 | 非活跃标签不请求，KaTeX 按需加载，dashboard 可见性暂停 |
+| 🤖 模型探测 | 仅按钮触发，并发上限 6，单请求 30 秒超时，行状态增量更新 |
 | 🛡️ 竞态防护 | `AbortController` + 请求 ID 计数器，`Promise.allSettled` 多源容错 |
 | 🧹 代码质量 | JSDoc 全覆盖、ES Modules、ESLint + Prettier + Stylelint + CI 门禁 |
 

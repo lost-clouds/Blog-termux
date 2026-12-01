@@ -160,6 +160,11 @@ const debouncedSearch = debounce(search, 250);
   ```
 - 禁止在组件文件里写魔法数字颜色/间距，一律引用变量。
 
+> ⚠️ **门禁优先**：`.stylelintrc.json` 继承 `stylelint-config-standard`，其 `selector-class-pattern`
+> 强制 **kebab-case**，`__` / `--` 分隔符会被 `npm run lint:css` 判错。因此本仓库实际落地为
+> **扁平 kebab-case + 状态后缀**（如 `.dash-sub-row`、`.models-badge-available`、`.models-cell-time`），
+> 上面的 BEM 写法仅作语义分组参考；新增样式请勿使用 `__` / `--`，否则 CI 失败。
+
 ### 4.3 注释规范
 
 每个 CSS 文件顶部说明其对应的 DOM 区块：
@@ -299,6 +304,8 @@ refactor(utils): 拆分 getSafeUrl 的协议白名单逻辑
 | `navigation.js` | `import { Navigation }` | `utils.js` `constants.js` | 服务导航渲染与搜索 |
 | `blog.js` | `import { Blog }` | `utils.js` `md-viewer.js` `constants.js` | 文章列表与内联渲染 |
 | `gallery.js` | `import { Gallery }` | `utils.js` `lightbox.js` `constants.js` | 图片画廊 |
+| `models.js` | `import { Models }` | `constants.js` `models-core.js` | 模型可用性检测 tab：渲染、生命周期、竞态保护、筛选 |
+| `models-core.js` | `import` | 无 | 模型列表解析、探测结果分类、有界并发调度（纯逻辑，无 DOM，Node 可测） |
 | `md-viewer.js` | `import { MarkdownRenderer }` | `marked`(全局) `utils.js` `constants.js` `sanitizer.js` `footnotes.js` `lightbox.js` | Markdown 渲染引擎 |
 | `mermaid-renderer.js` | `import` | `constants.js` | Mermaid 图表渲染（按需加载 mermaid 库） |
 | `tikz-renderer.js` | `import` | 无 | 基础 TikZ → SVG 渲染（纯客户端、零外部依赖） |
@@ -315,4 +322,3 @@ refactor(utils): 拆分 getSafeUrl 的协议白名单逻辑
 ---
 
 *本文档随项目演进持续更新，任何规范变更需在 PR 描述中说明原因。*
-

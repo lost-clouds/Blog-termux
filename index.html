@@ -14,9 +14,9 @@
          2. github-markdown.min.css —— GitHub 风格 Markdown 样式（本地）
          3. style.css        —— 全站统一响应式样式
          ============================================================ -->
-    <link rel="stylesheet" href="lib/katex.min.css?v=b1177d57">
-    <link rel="stylesheet" href="lib/github-markdown.min.css?v=b1177d57">
-    <link rel="stylesheet" href="css/style.css?v=b1177d57">
+    <link rel="stylesheet" href="lib/katex.min.css?v=ebad7e7f">
+    <link rel="stylesheet" href="lib/github-markdown.min.css?v=ebad7e7f">
+    <link rel="stylesheet" href="css/style.css?v=ebad7e7f">
 </head>
 <body>
 
@@ -48,6 +48,9 @@
             </button>
             <button class="tab-btn" data-tab="gallery">
                 <span class="tab-icon">🖼️</span> <span>图库</span>
+            </button>
+            <button class="tab-btn" data-tab="models">
+                <span class="tab-icon">🤖</span> <span>模型</span>
             </button>
         </nav>
 
@@ -223,6 +226,37 @@
             </div>
         </section>
         <!-- ============ /图库区块 ============ -->
+
+        <!-- ============ 模型区块：CLIProxyAPI 模型列表与可用性检测，由 models.js 渲染 ============ -->
+        <section class="content-section" id="sec-models">
+            <div class="models-toolbar">
+                <div class="models-toolbar-actions">
+                    <button class="models-btn" id="modelsRefreshBtn" type="button">🔄 刷新列表</button>
+                    <button class="models-btn models-btn-primary" id="modelsProbeBtn" type="button">▶ 检测可用性</button>
+                </div>
+                <span class="models-toolbar-meta" id="modelsApiLabel"></span>
+                <div class="models-progress" id="modelsProgress" hidden>
+                    <div class="models-progress-bar"><div class="models-progress-fill" id="modelsProgressFill"></div></div>
+                    <span class="models-progress-label" id="modelsProgressLabel"></span>
+                </div>
+                <div class="models-summary" id="modelsSummary"></div>
+            </div>
+            <div class="section-search">
+                <input type="text" class="search-input" id="modelsSearch" placeholder="搜索模型…" autocomplete="off">
+            </div>
+            <div class="models-filter" id="modelsFilter">
+                <button class="models-filter-btn active" type="button" data-status="all">全部</button>
+                <button class="models-filter-btn" type="button" data-status="available">可用</button>
+                <button class="models-filter-btn" type="button" data-status="unavailable">不可用</button>
+                <button class="models-filter-btn" type="button" data-status="timeout">超时</button>
+                <button class="models-filter-btn" type="button" data-status="unreachable">不可达</button>
+                <button class="models-filter-btn" type="button" data-status="pending">未检测</button>
+            </div>
+            <div class="models-list" id="modelsList">
+                <div class="models-empty">加载中...</div>
+            </div>
+        </section>
+        <!-- ============ /模型区块 ============ -->
     </div>
 
     <!-- 底部导航栏（移动端） -->
@@ -239,6 +273,9 @@
         <button class="tab-btn" data-tab="gallery">
             <span class="tab-icon">🖼️</span> <span>图库</span>
         </button>
+        <button class="tab-btn" data-tab="models">
+            <span class="tab-icon">🤖</span> <span>模型</span>
+        </button>
     </nav>
 
     <!-- 图片灯箱 -->
@@ -251,8 +288,8 @@
     <!-- ============================================================
          脚本加载区（依赖顺序）
          ============================================================ -->
-    <script src="lib/marked.min.js?v=b1177d57"></script>
-    <script type="module" src="js/main.js?v=b1177d57"></script>
+    <script src="lib/marked.min.js?v=ebad7e7f"></script>
+    <script type="module" src="js/main.js?v=ebad7e7f"></script>
 
 </body>
 </html>

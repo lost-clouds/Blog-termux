@@ -32,6 +32,7 @@ cat \
     "$SRC/components/navigation.css" \
     "$SRC/components/blog.css" \
     "$SRC/components/gallery.css" \
+    "$SRC/components/models.css" \
     "$SRC/components/markdown-content.css" \
     "$SRC/components/tikz.css" \
     "$SRC/components/image-lightbox.css" \

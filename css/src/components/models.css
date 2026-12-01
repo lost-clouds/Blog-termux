@@ -1,0 +1,344 @@
+/**
+ * models.css
+ * 对应 #sec-models 模型可用性检测 tab：工具栏、进度条、汇总徽标、筛选栏、模型列表栅格。
+ * 依赖变量：variables.css 中的 --color-*(状态色，4 组 8 个)、--glass-*、--radius-*、
+ *           --font-mono、--transition；深色主题的差异全部由 themes/dark.css 覆盖同名变量实现。
+ */
+
+/* ---- 工具栏：按钮组 + API 地址 + 进度条 + 汇总徽标 ---- */
+.models-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    padding: 12px 14px;
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+}
+
+.models-toolbar-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.models-btn {
+    padding: 6px 14px;
+    font-size: 13px;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    border: 1px solid var(--glass-border-strong);
+    border-radius: var(--radius-full);
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.models-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+/* 主操作按钮（检测可用性）：accent 实底，与次操作（刷新）拉开层级 */
+.models-btn-primary {
+    color: #fff;
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.models-btn-primary:hover {
+    color: #fff;
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+}
+
+/* API 地址徽标：等宽字体提示"这是地址"而非普通文案 */
+.models-toolbar-meta {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-tertiary);
+}
+
+.models-progress {
+    display: flex;
+    flex: 1 1 160px;
+    align-items: center;
+    gap: 10px;
+    min-width: 160px;
+}
+
+.models-progress-bar {
+    flex: 1;
+    height: 6px;
+    overflow: hidden;
+    background: var(--glass-border-strong);
+    border-radius: var(--radius-full);
+}
+
+.models-progress-fill {
+    width: 0;
+    height: 100%;
+    background: var(--accent);
+    border-radius: var(--radius-full);
+    /* 检测是增量回调（每完成一个模型更新一次），加过渡让进度看起来连续 */
+    transition: width 0.3s ease;
+}
+
+.models-progress-label {
+    min-width: 86px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+/* ---- 汇总徽标：五种状态计数，零计数淡化保持布局稳定 ---- */
+.models-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
+}
+
+.models-summary-chip {
+    padding: 2px 10px;
+    font-size: 12px;
+    border-radius: var(--radius-full);
+}
+
+.models-summary-chip-available {
+    color: var(--color-success);
+    background: var(--color-success-bg);
+}
+
+.models-summary-chip-unavailable {
+    color: var(--color-danger);
+    background: var(--color-danger-bg);
+}
+
+.models-summary-chip-timeout {
+    color: var(--color-warning);
+    background: var(--color-warning-bg);
+}
+
+.models-summary-chip-unreachable {
+    color: var(--color-neutral);
+    background: var(--color-neutral-bg);
+}
+
+.models-summary-chip-pending {
+    color: var(--text-secondary);
+    background: var(--glass-border-strong);
+}
+
+.models-summary-chip-zero {
+    opacity: 0.45;
+}
+
+/* ---- 筛选栏：状态单选 pill（复用博客筛选按钮的交互语言）---- */
+.models-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0;
+}
+
+.models-filter-btn {
+    padding: 4px 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: none;
+    border: 1px solid var(--glass-border-strong);
+    border-radius: var(--radius-full);
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.models-filter-btn.active {
+    color: #fff;
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+/* ---- 模型列表：表头 + 行共用栅格（列宽必须两处一致）---- */
+.models-list {
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+}
+
+.models-head,
+.models-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) 100px 80px minmax(0, 1.5fr);
+    gap: 12px;
+    align-items: center;
+    padding: 10px 14px;
+}
+
+.models-head {
+    border-bottom: 1px solid var(--glass-border-strong);
+    background: var(--bg-secondary);
+}
+
+.models-head-cell {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-tertiary);
+}
+
+.models-head-cell-time,
+.models-cell-time {
+    text-align: right;
+}
+
+.models-row {
+    border-top: 1px solid var(--glass-border);
+    transition: background 0.15s ease;
+}
+
+/* 行间分隔线用相邻兄弟选择器：表头本身也是 div，:first-of-type 永远轮不到数据行 */
+.models-row + .models-row {
+    border-top: 1px solid var(--glass-border);
+}
+
+.models-row:hover {
+    background: var(--glass-border);
+}
+
+/* 行首状态色条：比徽章更利于整列扫读；用 inset 阴影不占布局宽度，列不偏移 */
+.models-row[data-status='available'] {
+    box-shadow: inset 3px 0 0 var(--color-success);
+}
+
+.models-row[data-status='unavailable'] {
+    box-shadow: inset 3px 0 0 var(--color-danger);
+}
+
+.models-row[data-status='timeout'] {
+    box-shadow: inset 3px 0 0 var(--color-warning);
+}
+
+.models-row[data-status='unreachable'] {
+    box-shadow: inset 3px 0 0 var(--color-neutral);
+}
+
+/* ---- 单元格 ---- */
+.models-cell {
+    min-width: 0;
+}
+
+/* 模型 ID：两行结构（ID + 提供方），均单行省略防长 ID 撑破栅格 */
+.models-cell-id {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.models-cell-name {
+    overflow: hidden;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-primary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.models-cell-owner {
+    overflow: hidden;
+    font-size: 11px;
+    color: var(--text-tertiary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.models-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    font-size: 12px;
+    white-space: nowrap;
+    border-radius: var(--radius-full);
+}
+
+.models-badge-available {
+    color: var(--color-success);
+    background: var(--color-success-bg);
+}
+
+.models-badge-unavailable {
+    color: var(--color-danger);
+    background: var(--color-danger-bg);
+}
+
+.models-badge-timeout {
+    color: var(--color-warning);
+    background: var(--color-warning-bg);
+}
+
+.models-badge-unreachable {
+    color: var(--color-neutral);
+    background: var(--color-neutral-bg);
+}
+
+.models-badge-pending {
+    color: var(--text-secondary);
+    background: var(--glass-border-strong);
+}
+
+.models-cell-time {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-secondary);
+    text-align: right;
+}
+
+.models-cell-error {
+    overflow: hidden;
+    font-size: 12px;
+    color: var(--text-tertiary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---- 空态/加载/错误占位 ---- */
+.models-empty {
+    padding: 48px 16px;
+    font-size: 13px;
+    color: var(--text-tertiary);
+    text-align: center;
+}
+
+.models-empty-error {
+    color: var(--color-danger);
+}
+
+/* ---- 响应式 ---- */
+/* 平板及以下：去掉耗时列（徽章已含状态，耗时次要），表头与数据列成对隐藏 */
+@media (max-width: 1023px) {
+    .models-head,
+    .models-row {
+        grid-template-columns: minmax(0, 1.6fr) 96px minmax(0, 1.4fr);
+    }
+
+    .models-head-cell-time,
+    .models-cell-time {
+        display: none;
+    }
+}
+
+/* 手机：隐藏表头与详情列，详情改为整行第二行展示（小屏单行放不下四列信息） */
+@media (max-width: 639px) {
+    .models-head {
+        display: none;
+    }
+
+    .models-row {
+        grid-template-columns: minmax(0, 1fr) 92px;
+    }
+
+    .models-cell-error {
+        grid-column: 1 / -1;
+        white-space: normal;
+    }
+}
