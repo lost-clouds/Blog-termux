@@ -14,9 +14,9 @@
          2. github-markdown.min.css —— GitHub 风格 Markdown 样式（本地）
          3. style.css        —— 全站统一响应式样式
          ============================================================ -->
-    <link rel="stylesheet" href="lib/katex.min.css?v=ebad7e7f">
-    <link rel="stylesheet" href="lib/github-markdown.min.css?v=ebad7e7f">
-    <link rel="stylesheet" href="css/style.css?v=ebad7e7f">
+    <link rel="stylesheet" href="lib/katex.min.css?v=1b76bed4">
+    <link rel="stylesheet" href="lib/github-markdown.min.css?v=1b76bed4">
+    <link rel="stylesheet" href="css/style.css?v=1b76bed4">
 </head>
 <body>
 
@@ -31,254 +31,28 @@
         <button class="theme-toggle-btn" id="themeToggleBtn" title="切换主题" aria-label="切换深色/浅色主题">🌙</button>
     </header>
 
+    <noscript>
+        <p style="margin: 1rem; color: #d93036">本控制台依赖 JavaScript 运行，请启用后刷新。</p>
+    </noscript>
+
     <div class="app-container">
 
         <!-- ============================================================
-             标签页切换栏
+             插件宿主挂载点
+             - tab-bar / bottom-nav 的按钮由 app.js 按 plugins/manifest.js 生成
+             - pluginSections 内的区块由各插件模板在首次进入时渲染
+             增删标签页只需改清单，不再改动本文件。
              ============================================================ -->
-        <nav class="tab-bar" id="tabBar">
-            <button class="tab-btn active" data-tab="dashboard">
-                <span class="tab-icon">📊</span> <span>仪表盘</span>
-            </button>
-            <button class="tab-btn" data-tab="nav">
-                <span class="tab-icon">🧭</span> <span>导航</span>
-            </button>
-            <button class="tab-btn" data-tab="blog">
-                <span class="tab-icon">📝</span> <span>博客</span>
-            </button>
-            <button class="tab-btn" data-tab="gallery">
-                <span class="tab-icon">🖼️</span> <span>图库</span>
-            </button>
-            <button class="tab-btn" data-tab="models">
-                <span class="tab-icon">🤖</span> <span>模型</span>
-            </button>
-        </nav>
+        <nav class="tab-bar" id="tabBar" aria-label="功能标签页"></nav>
 
-        <!-- ============ Dashboard 区块：8 张状态卡片，由 dashboard.js 渲染 ============ -->
-        <section class="content-section active" id="sec-dashboard">
-            <div class="dashboard-status-bar">
-                <span class="status-dot" id="statusDot"></span>
-                <span class="data-age" id="dataAge"></span>
-            </div>
-            <div class="dashboard-grid" id="dashboardGrid">
+        <div id="pluginSections"></div>
 
-                <!-- 1. 设备 -->
-                <div class="dash-card">
-                    <div class="dash-icon">📱</div>
-                    <div class="dash-info">
-                        <div class="dash-label">设备</div>
-                        <div class="dash-value" id="deviceValue">--</div>
-                        <div class="dash-sub" id="deviceSub"></div>
-                    </div>
-                </div>
-
-                <!-- 2. CPU -->
-                <div class="dash-card">
-                    <div class="dash-icon">🧠</div>
-                    <div class="dash-info">
-                        <div class="dash-label">CPU</div>
-                        <div class="dash-value" id="cpuValue">--</div>
-                        <div class="dash-sub" id="cpuSub"></div>
-                    </div>
-                    <div class="dash-bar"><div class="dash-fill" id="cpuFill"></div></div>
-                    <div class="dash-clusters" id="cpuClusters"></div>
-                </div>
-
-                <!-- 3. 内存 -->
-                <div class="dash-card">
-                    <div class="dash-icon">💾</div>
-                    <div class="dash-info">
-                        <div class="dash-label">内存</div>
-                        <div class="dash-value" id="memValue">--</div>
-                    </div>
-                    <div class="dash-bar"><div class="dash-fill" id="memFill"></div></div>
-                    <div class="dash-sub-row" id="swapRow" style="display:none">
-                        <span class="sub-label">SWAP</span>
-                        <span class="sub-fill-wrap"><span class="sub-fill" id="swapFill"></span></span>
-                        <span class="sub-value" id="swapValue">--</span>
-                    </div>
-                </div>
-
-                <!-- 4. 储存 -->
-                <div class="dash-card">
-                    <div class="dash-icon">🗄️</div>
-                    <div class="dash-info">
-                        <div class="dash-label">储存</div>
-                        <div class="dash-value" id="diskValue">--</div>
-                    </div>
-                    <div class="dash-bar"><div class="dash-fill" id="diskFill"></div></div>
-                </div>
-
-                <!-- 5. 网络 -->
-                <div class="dash-card">
-                    <div class="dash-icon">🌐</div>
-                    <div class="dash-info">
-                        <div class="dash-label">网络</div>
-                        <div class="dash-value" id="netValue">--</div>
-                        <div class="dash-sub" id="netSub"></div>
-                    </div>
-                </div>
-
-                <!-- 6. 电池 -->
-                <div class="dash-card">
-                    <div class="dash-icon">🔋</div>
-                    <div class="dash-info">
-                        <div class="dash-label">电池</div>
-                        <div class="dash-value" id="batteryValue">--</div>
-                        <div class="dash-sub" id="batterySub"></div>
-                    </div>
-                    <div class="dash-bar"><div class="dash-fill dash-fill-battery" id="batteryFill"></div></div>
-                </div>
-
-                <!-- 7. 正在运行的服务 -->
-                <div class="dash-card">
-                    <div class="dash-icon">🔧</div>
-                    <div class="dash-info">
-                        <div class="dash-label">服务</div>
-                        <div class="dash-value" id="svcValue">--</div>
-                        <div class="dash-sub" id="svcSub"></div>
-                    </div>
-                </div>
-
-                <!-- 8. 运行时间 -->
-                <div class="dash-card">
-                    <div class="dash-icon">⏱️</div>
-                    <div class="dash-info">
-                        <div class="dash-label">运行时间</div>
-                        <div class="dash-value" id="uptimeValue">--</div>
-                    </div>
-                </div>
-
-            </div>
-        </section>
-        <!-- ============ /Dashboard 区块 ============ -->
-
-        <!-- ============ 导航区块：服务卡片搜索与展示，由 navigation.js 渲染 ============ -->
-        <section class="content-section" id="sec-nav">
-            <div class="section-search">
-                <input type="text" class="search-input" id="navSearch" placeholder="搜索服务…" autocomplete="off">
-            </div>
-            <div class="nav-grid" id="navGrid">
-                <div class="nav-empty">加载中...</div>
-            </div>
-        </section>
-        <!-- ============ /导航区块 ============ -->
-
-        <!-- ============ 博客区块：三栏布局，由 blog.js + md-viewer.js 渲染 ============ -->
-        <section class="content-section" id="sec-blog">
-
-            <!-- 隐藏 checkbox 驱动移动端侧边栏/ToC -->
-            <input type="checkbox" class="blog-toggle" id="blog-menu-ctrl">
-            <input type="checkbox" class="blog-toggle" id="blog-toc-ctrl">
-
-            <!-- 移动端顶栏 -->
-            <div class="blog-header-mobile">
-                <label for="blog-menu-ctrl" class="blog-header-btn" aria-label="菜单">☰</label>
-                <span class="blog-header-title" id="blogTitle">博客</span>
-                <label for="blog-toc-ctrl" class="blog-header-btn" aria-label="目录">📑</label>
-            </div>
-
-            <!-- 三栏布局容器 -->
-            <div class="blog-layout">
-
-                <!-- 左侧：文章列表 -->
-                <aside class="blog-sidebar" id="blogSidebar">
-                    <div class="blog-sidebar-search">
-                        <input type="text" class="search-input" id="blogSearch2" placeholder="搜索文章…" autocomplete="off">
-                    </div>
-                    <div class="blog-filter-bar" id="blogFilter">
-                        <button class="blog-filter-btn active" data-type="all">全部</button>
-                        <button class="blog-filter-btn" data-type="markdown">MD</button>
-                        <button class="blog-filter-btn" data-type="html">HTML</button>
-                    </div>
-                    <nav class="blog-nav" id="blogNav">
-                        <div class="blog-nav-loading">加载中...</div>
-                    </nav>
-                </aside>
-
-                <!-- 中间：文章正文 -->
-                <div class="blog-content" id="blogContent">
-                    <div class="blog-content-placeholder">
-                        <div class="blog-content-placeholder-icon">📝</div>
-                        <div>从左侧选择一篇文章</div>
-                    </div>
-                </div>
-
-                <!-- 右侧：目录 -->
-                <aside class="blog-toc" id="blogToc">
-                    <div class="toc-empty">选择文章后显示目录</div>
-                </aside>
-
-            </div>
-
-            <!-- 移动端侧边栏遮罩 -->
-            <label class="blog-sidebar-overlay" for="blog-menu-ctrl" id="blogSidebarOverlay"></label>
-        </section>
-        <!-- ============ /博客区块 ============ -->
-
-        <!-- ============ 图库区块：图片网格 + 灯箱，由 gallery.js + lightbox.js 渲染 ============ -->
-        <section class="content-section" id="sec-gallery">
-            <div class="section-search">
-                <input type="text" class="search-input" id="gallerySearch" placeholder="搜索图片…" autocomplete="off">
-            </div>
-            <div class="gallery-grid" id="galleryGrid">
-                <div class="gallery-loading">加载中...</div>
-            </div>
-        </section>
-        <!-- ============ /图库区块 ============ -->
-
-        <!-- ============ 模型区块：CLIProxyAPI 模型列表与可用性检测，由 models.js 渲染 ============ -->
-        <section class="content-section" id="sec-models">
-            <div class="models-toolbar">
-                <div class="models-toolbar-actions">
-                    <button class="models-btn" id="modelsRefreshBtn" type="button">🔄 刷新列表</button>
-                    <button class="models-btn models-btn-primary" id="modelsProbeBtn" type="button">▶ 检测可用性</button>
-                </div>
-                <span class="models-toolbar-meta" id="modelsApiLabel"></span>
-                <div class="models-progress" id="modelsProgress" hidden>
-                    <div class="models-progress-bar"><div class="models-progress-fill" id="modelsProgressFill"></div></div>
-                    <span class="models-progress-label" id="modelsProgressLabel"></span>
-                </div>
-                <div class="models-summary" id="modelsSummary"></div>
-            </div>
-            <div class="section-search">
-                <input type="text" class="search-input" id="modelsSearch" placeholder="搜索模型…" autocomplete="off">
-            </div>
-            <div class="models-filter" id="modelsFilter">
-                <button class="models-filter-btn active" type="button" data-status="all">全部</button>
-                <button class="models-filter-btn" type="button" data-status="available">可用</button>
-                <button class="models-filter-btn" type="button" data-status="unavailable">不可用</button>
-                <button class="models-filter-btn" type="button" data-status="timeout">超时</button>
-                <button class="models-filter-btn" type="button" data-status="unreachable">不可达</button>
-                <button class="models-filter-btn" type="button" data-status="pending">未检测</button>
-            </div>
-            <div class="models-list" id="modelsList">
-                <div class="models-empty">加载中...</div>
-            </div>
-        </section>
-        <!-- ============ /模型区块 ============ -->
     </div>
 
-    <!-- 底部导航栏（移动端） -->
-    <nav class="bottom-nav" id="bottomNav">
-        <button class="tab-btn active" data-tab="dashboard">
-            <span class="tab-icon">📊</span> <span>仪表盘</span>
-        </button>
-        <button class="tab-btn" data-tab="nav">
-            <span class="tab-icon">🧭</span> <span>导航</span>
-        </button>
-        <button class="tab-btn" data-tab="blog">
-            <span class="tab-icon">📝</span> <span>博客</span>
-        </button>
-        <button class="tab-btn" data-tab="gallery">
-            <span class="tab-icon">🖼️</span> <span>图库</span>
-        </button>
-        <button class="tab-btn" data-tab="models">
-            <span class="tab-icon">🤖</span> <span>模型</span>
-        </button>
-    </nav>
+    <!-- 底部导航栏（移动端，同样由 app.js 生成） -->
+    <nav class="bottom-nav" id="bottomNav" aria-label="功能标签页（移动端）"></nav>
 
-    <!-- 图片灯箱 -->
+    <!-- 图片灯箱（全局单例，供 Markdown 图片与图库共用） -->
     <div class="lightbox" id="lightbox">
         <button class="lightbox-close" aria-label="关闭">✕</button>
         <img src="" alt="" id="lightboxImg">
@@ -287,9 +61,10 @@
 
     <!-- ============================================================
          脚本加载区（依赖顺序）
+         marked 必须是全局 <script>；其余业务代码全部由 app.js 动态 import。
          ============================================================ -->
-    <script src="lib/marked.min.js?v=ebad7e7f"></script>
-    <script type="module" src="js/main.js?v=ebad7e7f"></script>
+    <script src="lib/marked.min.js?v=1b76bed4"></script>
+    <script type="module" src="js/main.js?v=1b76bed4"></script>
 
 </body>
 </html>

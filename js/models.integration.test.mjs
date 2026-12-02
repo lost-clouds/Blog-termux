@@ -2,12 +2,12 @@
  * @module models.integration.test
  * @description 模型检测功能的静态集成契约测试：不启动浏览器，用文件交叉校验
  *              捕捉"改了一处忘改另一处"的接线错误（DOM ID、CSS 类名、状态枚举、
- *              标签页装配、SW 预缓存条目）。这类错误单元测试和 lint 都发现不了，
+ *              插件装配、SW 预缓存条目）。这类错误单元测试和 lint 都发现不了，
  *              却会在浏览器里表现为静默失败（元素拿到 null 就不渲染）。
  *              运行：node js/models.integration.test.mjs
  */
 
-'use strict';
+('use strict');
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,25 +44,26 @@ function read(rel) {
 }
 
 const modelsJs = read('js/models.js');
-const indexHtml = read('index.html');
+const modelsTemplate = read('js/plugins/models.js');
+const manifestJs = read('js/plugins/manifest.js');
 const appJs = read('js/app.js');
 const modelsCss = read('css/src/components/models.css');
 const swJs = read('sw.js');
 
-/* ---- 1. DOM 契约：models.js 取的每个 id 都必须在 index.html 中存在 ---- */
+/* ---- 1. DOM 契约：models.js 取的每个 id 都必须在插件模板中存在 ---- */
 
 const idRefs = [...modelsJs.matchAll(/getElementById\('([^']+)'\)/g)].map(function (m) {
     return m[1];
 });
-const htmlIds = new Set([...indexHtml.matchAll(/id="([^"]+)"/g)].map(function (m) {
+const templateIds = new Set([...modelsTemplate.matchAll(/id="([^"]+)"/g)].map(function (m) {
     return m[1];
 }));
 
 const missingIds = idRefs.filter(function (id) {
-    return !htmlIds.has(id);
+    return !templateIds.has(id);
 });
 check(
-    'DOM:models.js 引用的 ' + idRefs.length + ' 个元素 id 全部存在于 index.html',
+    'DOM:models.js 引用的 ' + idRefs.length + ' 个元素 id 全部存在于 plugins/models.js 模板',
     idRefs.length > 0 && missingIds.length === 0,
     'missing: ' + missingIds.join(', ')
 );
@@ -108,7 +109,7 @@ check(
 /* ---- 3. 状态枚举与筛选按钮一致 ---- */
 
 // 筛选栏 data-status 必须覆盖 all + 全部状态值（否则该状态无法单独筛选）
-const filterStatuses = [...indexHtml.matchAll(/data-status="([^"]+)"/g)].map(function (m) {
+const filterStatuses = [...modelsTemplate.matchAll(/data-status="([^"]+)"/g)].map(function (m) {
     return m[1];
 });
 const expectedStatuses = ['all'].concat(
@@ -121,14 +122,15 @@ const missingFilter = expectedStatuses.filter(function (s) {
 });
 check('筛选:data-status 覆盖 all + 全部状态', missingFilter.length === 0, 'missing: ' + missingFilter.join(', '));
 
-/* ---- 4. 标签页装配契约 ---- */
+/* ---- 4. 插件装配契约（index.html 不再含业务标记）---- */
 
-check('装配:index.html 含 data-tab="models" 按钮', (indexHtml.match(/data-tab="models"/g) || []).length >= 2, '顶部栏与底部导航各需一个');
-check('装配:index.html 含 #sec-models 区块', indexHtml.indexOf('id="sec-models"') !== -1);
-check('装配:app.js 的 TABS 含 models', /TABS\s*=\s*\[[^\]]*'models'/.test(appJs));
-check('装配:app.js 调用了 Models.init()', appJs.indexOf('Models.init()') !== -1);
-check('装配:app.js 懒加载钩子接入 Models.hasModels', appJs.indexOf('Models.hasModels()') !== -1);
-check('装配:app.js 离开 tab 调用 Models.onTabLeave', appJs.indexOf('Models.onTabLeave()') !== -1);
+check('装配:清单登记 models 插件', /id: 'models'/.test(manifestJs) && /file: 'models\.js'/.test(manifestJs));
+check('装配:插件模板含 #modelsList', modelsTemplate.indexOf('id="modelsList"') !== -1);
+check('装配:宿主创建 #sec-<id> 区块', appJs.indexOf("'sec-' + state.id") !== -1);
+check('装配:插件 init 调用 Models.init()', modelsTemplate.indexOf('Models.init()') !== -1);
+check('装配:插件懒加载钩子接入 Models.hasModels', modelsTemplate.indexOf('Models.hasModels()') !== -1);
+check('装配:插件离开 tab 调用 Models.onTabLeave', modelsTemplate.indexOf('Models.onTabLeave()') !== -1);
+check('装配:app.js 为通用插件宿主（不再直接 import models）', appJs.indexOf('models.js') === -1 && appJs.indexOf('plugin-host') !== -1);
 
 /* ---- 5. 严格生命周期：无定时轮询，仅有 250ms 搜索防抖 ---- */
 
@@ -142,6 +144,7 @@ check('生命周期:存在 onTabLeave 中止在途请求', modelsJs.indexOf('_pr
 
 check('SW:models.js 已列入 SHELL', swJs.indexOf("'/js/models.js'") !== -1);
 check('SW:models-core.js 已列入 SHELL', swJs.indexOf("'/js/models-core.js'") !== -1);
+check('SW:plugins/models.js 已列入 SHELL', swJs.indexOf("'/js/plugins/models.js'") !== -1);
 
 /* ---- 7. CSS 构建登记 ---- */
 

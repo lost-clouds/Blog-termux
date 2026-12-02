@@ -66,16 +66,27 @@ Blog-termux/
 | 业务逻辑只在 `js/` | HTML 里不写 `<script>` 内联逻辑（除 `type="module"` 的单行入口） |
 | 新模块先问归属 | 新功能属于"渲染类"放对应的 `xxx.js`；属于"通用工具"放 `utils.js`；两者都不像，考虑新建模块而不是塞进 `app.js` |
 
+**插件边界（标签页级功能）：**
+
+| 规则 | 说明 |
+|---|---|
+| 一个标签页 = 一个插件文件 | `js/plugins/<id>.js`，默认导出 `{ id, template, init, onEnter, onLeave, hasData, load }`；业务逻辑仍放对应业务模块，插件只做装配 |
+| 标记只写在 `template()` | `index.html` 不出现任何业务区块；宿主负责创建 `<section id="sec-<id>">` |
+| 业务模块禁止顶层读 DOM | 插件是首次进入才挂载的，模块被 import 时区块尚不存在；DOM 引用一律在 `init()` 里取 |
+| 懒加载语义 | `hasData()` 为假时宿主才调 `load()`；`onLeave()` 必须中止在途请求（AbortController） |
+| 登记三处 | manifest 清单、`sw.js` SHELL、`css/build.sh`（如有新样式）；`npm test` 的契约测试会校验 |
+| 动态 import 路径 | 只允许 `import('./plugins/' + file)`；`file` 必须匹配 `^[a-z0-9-]+\.js$`（plugin-host 校验） |
+
 ---
 
 ## 3. JavaScript 规范
 
 ### 3.1 模块系统
 
-- 统一使用 **ES Modules**（`import`/`export`），禁止新增 `window.X = ...` 式全局挂载，除非是刻意设计的全局单例（当前允许的例外：`Theme`、`Lightbox`、`Navigation`，因为它们无状态或单实例特性明确）。
+- 统一使用 **ES Modules**（`import`/`export`），禁止新增 `window.X = ...` 式全局挂载。唯一例外是第三方库注入的全局（`window.katex`、`renderMathInElement`、`window.mermaid`），业务模块自身不挂 window。
 - 新模块默认使用 **具名导出**（`export function foo() {}`），不用 `export default`，便于 IDE 跳转和 tree-shaking。
 - `main.js` 只做一件事：`import './app.js'`，不允许添加其他逻辑。
-- 依赖关系必须能从文件顶部的 `import` 语句直接读出，不允许运行时动态拼接模块路径（`import(variable)` 除非明确标注为按需懒加载，如 KaTeX）。
+- 依赖关系必须能从文件顶部的 `import` 语句直接读出。运行时动态 import 只允许两处已批准的懒加载：`md-viewer` 的 `import('./tikz-renderer.js')` 与插件宿主的 `import('./plugins/' + file)`；其余路径不得拼接。
 
 ### 3.2 命名规范
 
@@ -188,7 +199,7 @@ const debouncedSearch = debounce(search, 250);
 
 ## 5. Shell 脚本规范
 
-适用于 `cron.sh`、`gen_index.sh`、`css/build.sh`。
+适用于 `cron.sh`、`gen_index.sh`、`build.sh`、`css/build.sh`。
 
 - 脚本头部固定注释块：
 
@@ -217,14 +228,17 @@ get_cpu_usage() { ... }
 
 ## 6. HTML 规范
 
-- `index.html` 是唯一入口，只做骨架和 `<script type="module">` 引入，不写业务逻辑。
-- 每个主要区块（`#sec-dashboard`、`#sec-nav`、`#sec-blog`、`#sec-gallery`）用 HTML 注释标出起止：
+- `index.html` 是唯一入口，只保留插件挂载点（`#tabBar`、`#pluginSections`、`#bottomNav`）、顶栏与灯箱，不写任何业务区块或业务逻辑。
+- 标签页区块的标记写在 `js/plugins/<id>.js` 的 `template()` 中，宿主负责创建 `<section class="content-section" id="sec-<id>">` 并注入：
 
-```html
-<!-- ============ Dashboard 区块：8 张状态卡片，由 dashboard.js 渲染 ============ -->
-<section id="sec-dashboard">...</section>
-<!-- ============ /Dashboard 区块 ============ -->
+```js
+// js/plugins/dashboard.js
+function template() {
+    return '<div class="dashboard-grid" id="dashboardGrid">...</div>';
+}
 ```
+
+- 确实需要静态标记时（如顶栏），用 HTML 注释标出起止。
 
 ---
 
@@ -251,23 +265,18 @@ get_cpu_usage() { ... }
 | ShellCheck | Shell 脚本静态检查 | 无需配置文件，CI 中直接跑 |
 | EditorConfig | 编辑器基础格式（缩进、换行符） | `.editorconfig`（已存在） |
 
-建议在 `package.json` 中加入统一入口脚本：
+`package.json` 已提供以下统一入口脚本：
 
-```json
-{
-  "scripts": {
-    "lint:js": "eslint js/",
-    "lint:css": "stylelint css/src/**/*.css",
-    "lint:sh": "shellcheck cron.sh gen_index.sh css/build.sh",
-    "lint": "npm run lint:js && npm run lint:css && npm run lint:sh",
-    "format": "prettier --write \"js/**/*.js\" \"css/src/**/*.css\""
-  }
-}
+```bash
+npm run lint    # eslint js/ sw.js --ext .js,.mjs + stylelint + shellcheck（含 build.sh）
+npm test        # plugin-host / plugins 契约 / app 冒烟 / models / tikz
+npm run format  # prettier 自动格式化
+bash build.sh   # CSS 构建 + 内容指纹回写 sw.js 与 index.html 的版本号
 ```
 
 CI（GitHub Actions）配置了两个 workflow：
-- **`lint.yml`** — PR 时自动运行 JS / CSS / Shell 检查，未通过禁止合并
-- **`release.yml`** — tag 推送时构建并发布，内含 lint 检查作为阻塞步骤
+- **`lint.yml`** — PR / push main 时运行 JS / CSS / Shell 检查与 `npm test`，未通过禁止合并
+- **`release.yml`** — tag 推送时 lint + 测试通过后构建发布
 
 ---
 
@@ -306,10 +315,19 @@ refactor(utils): 拆分 getSafeUrl 的协议白名单逻辑
 | `gallery.js` | `import { Gallery }` | `utils.js` `lightbox.js` `constants.js` | 图片画廊 |
 | `models.js` | `import { Models }` | `constants.js` `models-core.js` | 模型可用性检测 tab：渲染、生命周期、竞态保护、筛选 |
 | `models-core.js` | `import` | 无 | 模型列表解析、探测结果分类、有界并发调度（纯逻辑，无 DOM，Node 可测） |
-| `md-viewer.js` | `import { MarkdownRenderer }` | `marked`(全局) `utils.js` `constants.js` `sanitizer.js` `footnotes.js` `lightbox.js` | Markdown 渲染引擎 |
+| `md-viewer.js` | `import { MarkdownRenderer }` | `marked`(全局) `utils.js` `constants.js` `sanitizer.js` `footnotes.js` `lightbox.js` `katex-loader.js` | Markdown 渲染引擎 |
+| `katex-loader.js` | `import { ensureKatex }` | `constants.js` | KaTeX 核心库 + auto-render 的唯一加载入口（单 Promise 去重） |
 | `mermaid-renderer.js` | `import` | `constants.js` | Mermaid 图表渲染（按需加载 mermaid 库） |
-| `tikz-renderer.js` | `import` | 无 | 基础 TikZ → SVG 渲染（纯客户端、零外部依赖） |
-| `app.js` | 不挂载 window | 以上全部 | 启动流程、Tab 路由、事件绑定 |
+| `tikz-renderer.js` | `import`（动态） | `tikz/*` | TikZ → SVG 入口；仅在文章含 ```tikz 块时被 `md-viewer` 动态 import |
+| `tikz/*`（16 个模块） | `import` | 模块之间 | 脚本展开、坐标、表达式、路径、形状、颜色、文本、数学与 SVG 编排 |
+| `tikz/*`（16 个模块） | `import` | 模块之间 | 解析/坐标/路径/形状/颜色/文本/数学/K 轴渲染拆分，详见 README |
+| `app.js` | 不挂载 window | `core/plugin-host.js` `plugins/manifest.js` `theme.js` `lightbox.js` | 插件宿主：标签栏渲染、hash 路由、生命周期调度、SW 注册 |
+| `core/plugin-host.js` | `import` | 无 | 清单校验/冻结、初始 tab 解析、键盘步进（纯逻辑，Node 可测） |
+| `plugins/manifest.js` | `import { PLUGIN_MANIFEST }` | 无 | 标签页有序清单：增删一条即装载/卸载 |
+| `plugins/*.js` | `import`（默认导出） | 对应业务模块 | 单标签页插件：`template()` + `init/onEnter/onLeave/hasData/load` |
+| `plugins.integration.test.mjs` | `node` | manifest/宿主/SW/CSS | 插件装配契约测试 |
+| `sanitizer.test.mjs` | `node` | 极简 DOM 桩 | 白名单/解包/URL/id/class/style/任务列表测试 |
+| `app.smoke.test.mjs` | `node` | `app.js` | 宿主启动/切换冒烟（最小 DOM 桩） |
 | `main.js` | — | `app.js` | 唯一入口，单行 import |
 | `resume/js/resume.js` | 独立 ES Module（自执行入口） | 无 | 个人简历渲染：主题切换/配置加载/DOM 渲染 |
 

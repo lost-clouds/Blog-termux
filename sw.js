@@ -8,11 +8,11 @@
      / /index.html /config.json → network-first（入口保证新鲜）
      其余静态资源            → cache-first
    ============================================================ */
-const CACHE = 'blog-ebad7e7f';
+const CACHE = 'blog-1b76bed4';
 const SHELL = [
     '/',
     '/index.html',
-    '/css/style.css?v=ebad7e7f',
+    '/css/style.css?v=1b76bed4',
     '/config.json',
     '/js/theme.js',
     '/js/utils.js',
@@ -45,12 +45,20 @@ const SHELL = [
     '/js/sanitizer.js',
     '/js/footnotes.js',
     '/js/constants.js',
-    '/js/main.js?v=ebad7e7f',
+    '/js/katex-loader.js',
+    '/js/main.js?v=1b76bed4',
     '/js/app.js',
-    '/lib/marked.min.js?v=ebad7e7f',
-    '/lib/github-markdown.min.css?v=ebad7e7f',
-    '/lib/katex.min.css?v=ebad7e7f',
-    // KaTeX JS 由 md-viewer 懒加载（LIBS.KATEX_JS 无 ?v=ebad7e7f），键须匹配运行时 URL
+    '/js/core/plugin-host.js',
+    '/js/plugins/manifest.js',
+    '/js/plugins/dashboard.js',
+    '/js/plugins/nav.js',
+    '/js/plugins/blog.js',
+    '/js/plugins/gallery.js',
+    '/js/plugins/models.js',
+    '/lib/marked.min.js?v=1b76bed4',
+    '/lib/github-markdown.min.css?v=1b76bed4',
+    '/lib/katex.min.css?v=1b76bed4',
+    // KaTeX JS 由 md-viewer 懒加载（LIBS.KATEX_JS 无 ?v=1b76bed4），键须匹配运行时 URL
     '/lib/katex.min.js',
     '/lib/auto-render.min.js',
     '/lib/mermaid.min.js',

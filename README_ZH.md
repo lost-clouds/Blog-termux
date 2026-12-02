@@ -6,8 +6,6 @@
 > 集成仪表盘、服务导航、Markdown 博客、图片画廊、模型可用性检测五大模块，自适应 PC/平板/手机。
 
 ![仪表盘 + 导航](example/example.png)
-![博客三栏布局 — 浅色](example/example0.png)
-![博客三栏布局 — 深色](example/example1.png)
 
 ---
 
@@ -25,10 +23,11 @@
 | 📡 **离线可用** | Service Worker 缓存策略，文章/图片离线可读 |
 | 🛡️ **安全** | 五层 HTML 白名单、URL 安全验证、用户内容转义 |
 | 🔧 **零 root** | 所有系统指标采集无需 root 权限 |
-| 🧹 **代码质量** | ES Modules + JSDoc + ESLint + Prettier + Stylelint + CI 门禁 |
+| 🔌 **插件化标签页** | 每个标签页都是独立插件，首次进入才加载；清单增删一条即可装载/卸载功能 |
+| 🧹 **代码质量** | ES Modules + JSDoc + ESLint + Prettier + Stylelint + Node 测试套件 + CI 门禁 |
 
 > 项目最初 fork 自 [bastienwirtz/homer](https://github.com/bastienwirtz/homer)，经长期使用持续改造，最终演变为独立形态。
-> 附：[Termux 使用总结](Markdown/termux使用总结.md)
+> 每个标签页都是独立插件（清单见 [js/plugins/manifest.js](js/plugins/manifest.js)）。
 
 ---
 
@@ -45,6 +44,7 @@ curl -sSLO https://cdn.jsdelivr.net/npm/katex/dist/katex.min.js
 curl -sSLO https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css
 curl -sSLO https://cdn.jsdelivr.net/npm/katex/dist/contrib/auto-render.min.js
 curl -sSLO https://cdn.jsdelivr.net/npm/github-markdown-css/github-markdown.min.css
+curl -sSLO https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js
 
 # 3. 配置 Nginx
 cp example/Blog.conf $PREFIX/etc/nginx/conf.d/Blog.conf
@@ -78,7 +78,7 @@ index.html (SPA 唯一入口)
   ├─ tab-bar ── [仪表盘] [导航] [博客] [图库] [模型]
   │             PC/平板顶部 | 手机底部固定
   │
-  ├─ 内容区 (5 个 section，同时显示 1 个)
+  ├─ #pluginSections（5 个插件区块，同时显示 1 个；由 template() 运行时注入）
   │   ├── #sec-dashboard    8 张卡片：设备 / CPU / 内存 / 储存 / 网络 / 电池 / 服务 / 运行时间
   │   ├── #sec-nav          服务分组卡片 + 搜索过滤
   │   ├── #sec-blog         三栏：文章目录 | 内联渲染 | ToC，HTML 文章新标签页打开
@@ -91,19 +91,35 @@ index.html (SPA 唯一入口)
 ### 脚本加载链
 
 ```
-main.js  →  app.js  →  theme.js, utils.js, lightbox.js
-                    →  dashboard.js   (constants.js)
-                    →  navigation.js  (utils.js, constants.js)
-                    →  blog.js        (utils.js, md-viewer.js, constants.js)
-                    →  gallery.js     (utils.js, lightbox.js, constants.js)
-                    →  models.js      (constants.js, models-core.js)
-                    →  models-core.js (纯逻辑 — 解析/分类/并发，无 DOM 依赖)
-                    →  md-viewer.js   (utils.js, sanitizer.js, footnotes.js, lightbox.js, constants.js)
-                    →  mermaid-renderer.js (constants.js)
-                    →  tikz-renderer.js   (转发到 tikz/* — 无外部依赖)
+index.html
+  └─ marked.min.js（全局）+ main.js
+        └─ app.js — 插件宿主（标签栏、hash 路由、生命周期、SW）
+              ├─ theme.js / lightbox.js            常驻加载
+              ├─ core/plugin-host.js               纯逻辑（Node 可测）
+              └─ plugins/manifest.js               有序功能清单
+                    ├─ ./dashboard.js → dashboard.js (constants.js)
+                    ├─ ./nav.js       → navigation.js (utils.js, constants.js)
+                    ├─ ./blog.js      → blog.js → md-viewer.js → sanitizer / footnotes
+                    │                            → mermaid-renderer.js（懒加载 mermaid 库）
+                    │                            → tikz-renderer.js   （懒加载；仅含 tikz 块时）
+                    ├─ ./gallery.js   → gallery.js (utils.js, lightbox.js)
+                    └─ ./models.js    → models.js (models-core.js — 纯逻辑)
 ```
 
 所有业务 JS 使用 **ES Modules**（`import`/`export` 显式声明依赖）。`main.js` 仅一行 `import './app.js'`。唯一保留的常规 `<script>` 是 `lib/marked.min.js`。
+
+每个插件模块**首次进入其标签页时才 import**（`import('./plugins/' + file)`）；从未访问的插件不会被请求、解析或执行。新增功能 = 在 `js/plugins/` 加一个文件 + 清单加一条。
+
+**什么算插件、什么不算**
+
+| 层级 | 例子 | 是否插件 | 原因 |
+|------|------|----------|------|
+| 标签页级功能 | `plugins/dashboard.js`、`plugins/blog.js` | ✅ | 自带区块模板、生命周期与数据加载；清单删一行即可卸载 |
+| 功能逻辑 | `dashboard.js`、`blog.js`、`models.js` | ❌ | 只被一个插件引用；独立成模块让插件保持"薄适配层"，逻辑仍可 Node 测试 |
+| 共享渲染器 | `md-viewer.js`、`tikz/*`、`mermaid-renderer.js` | ❌ | 供博客插件复用；TikZ 引擎还被进一步按文章内容懒加载 |
+| 纯逻辑 | `models-core.js`、`core/plugin-host.js` | ❌ | 无 DOM、可单测；由插件包裹 |
+
+清单刻意保持**静态**（不做远程安装）：站点是离线优先的，Service Worker 会预缓存每个插件模块，因此清单必须在构建期确定。
 
 ### 数据流
 
@@ -133,30 +149,41 @@ dashboard.js (30s 轮询)         blog.js / gallery.js
 
 ```
 Blog-termux/
-├── index.html                  # 唯一入口 — 标签页 SPA
+├── index.html                  # 插件宿主挂载点（标签栏 / 区块容器 / 底部导航）
 ├── config.json                 # 服务导航配置
 ├── cron.sh                     # 系统指标采集脚本（零 root）
 ├── gen_index.sh                # 静态索引生成器
 ├── sw.js                       # Service Worker（离线缓存）
+├── build.sh                    # CSS 构建 + 内容指纹回写缓存版本（sw.js / ?v=）
 ├── styleguide.md               # 代码规范（命名/注释/模块边界/工具链）
 │
 ├── css/
 │   ├── style.css               # 构建产物（由 build.sh 合并生成，禁止手改）
 │   ├── build.sh                # 合并脚本
 │   └── src/                    # 唯一可编辑的 CSS 源
+│       ├── _header.css         #   构建产物目录头（纯注释）
 │       ├── variables.css       #   CSS 自定义属性
 │       ├── base.css            #   重置 + 排版
 │       ├── layout.css          #   页面布局
 │       ├── responsive.css      #   响应式断点
-│       ├── components/         #   12 个组件样式
+│       ├── components/         #   13 个组件样式（含 plugins.css）
 │       └── themes/dark.css     #   深色模式覆盖
 │
 ├── js/                         # ES Modules（入口 + 业务 + tikz/ 子模块）
 │   ├── main.js                 #   入口（import './app.js'）
-│   ├── app.js                  #   主控制器（引导、路由、协调）
+│   ├── app.js                  #   插件宿主（引导、标签栏、hash 路由、生命周期、SW）
+│   ├── core/plugin-host.js     #   清单校验 + 路由纯逻辑（Node 可测）
+│   ├── plugins/                #   一标签页一插件
+│   │   ├── manifest.js         #     有序清单（增删一条即装载/卸载）
+│   │   ├── dashboard.js        #     仪表盘插件模板 + 生命周期
+│   │   ├── nav.js              #     导航插件模板 + 生命周期
+│   │   ├── blog.js             #     博客插件模板 + 生命周期
+│   │   ├── gallery.js          #     图库插件模板 + 生命周期
+│   │   └── models.js           #     模型插件模板 + 生命周期
 │   ├── theme.js                #   主题管理
 │   ├── utils.js                #   工具函数 + URL 安全验证
 │   ├── constants.js            #   路径常量
+│   ├── katex-loader.js         #   KaTeX 核心库 + auto-render 共享加载器
 │   ├── sanitizer.js            #   HTML 白名单清理器
 │   ├── footnotes.js            #   脚注预处理器
 │   ├── lightbox.js             #   图片灯箱
@@ -169,7 +196,8 @@ Blog-termux/
 │   ├── mermaid-renderer.js      #   Mermaid 图表渲染
 │   ├── md-viewer.js            #   Markdown 渲染引擎
 │   ├── tikz-renderer.js         #   TikZ → SVG 入口（转发到 js/tikz/*）
-│   └── tikz/                   #   TikZ → SVG 引擎（由单文件拆分为 14 个模块）
+│   ├── *.test.mjs              #   Node 测试（插件宿主+契约、app 冒烟、sanitizer、模型、tikz）
+│   └── tikz/                   #   TikZ → SVG 引擎（16 个模块）
 │       ├── render.js           #    编排入口：prepareTikzBlocks / renderTikz
 │       ├── script.js           #    预处理、语句切分、foreach/宏展开
 │       ├── context.js          #    命名坐标、节点盒、循环变量、包围盒
@@ -179,7 +207,9 @@ Blog-termux/
 │       ├── units.js            #    长度单位换算（cm/mm/pt/px → TikZ 单位）
 │       ├── node.js             #    \node 渲染（形状 + 文本/数学 + 相对定位）
 │       ├── path.js             #    \draw / \fill 路径 token 化
+│       ├── path-tokenizer.js   #    路径扫描器（坐标 / 运算符 / 选项）
 │       ├── shapes.js           #    圆/矩形/网格/plot/箭头
+│       ├── shape-transform.js  #    rotate/scale 变换下的形状采样
 │       ├── text.js             #    有效显示长度估算、转义、数学切分
 │       ├── math.js             #    KaTeX 懒加载 + <foreignObject> 数学填充
 │       ├── color.js            #    命名/hex/TikZ 颜色混合（red!40!blue）
@@ -193,11 +223,13 @@ Blog-termux/
 │   ├── marked.min.js
 │   ├── katex.min.js + .css
 │   ├── auto-render.min.js
+│   ├── mermaid.min.js
 │   └── github-markdown.min.css
 │
 ├── example/
 │   ├── Blog.conf               # Nginx 配置模板
-│   └── example*.png            # 界面截图
+│   ├── resume.conf             # 可选 /resume/ 站点配置
+│   └── example.png             # 界面截图
 │
 ├── resume/                     # 独立简历子站点（自含入口）
 │   ├── index.html
@@ -206,8 +238,8 @@ Blog-termux/
 │   └── js/resume.js
 │
 └── .github/workflows/
-    ├── lint.yml                # PR 门禁：JS/CSS/Shell 检查
-    └── release.yml             # tag 发布：构建 + 打包 + Release
+    ├── lint.yml                # PR/push 门禁：JS/CSS/Shell + Node 测试
+    └── release.yml             # tag 发布：lint + 测试 + 构建 + 打包 + Release
 ```
 
 ---
@@ -218,12 +250,16 @@ Blog-termux/
 
 | 模块 | 职责 | 依赖 | 关键实现 |
 |------|------|------|----------|
-| `app.js` | 启动、标签路由、键盘导航、SW 注册 | 全部模块 | 有序初始化，首次访问懒加载博客/画廊/模型 |
+| `app.js` | 插件宿主：标签栏/区块、路由、生命周期、SW | `core/plugin-host.js`、`plugins/manifest.js`、`theme.js`、`lightbox.js` | 按清单生成标签栏，**首次进入才 import** 对应插件，丢弃晚归的激活，渲染加载/错误态 |
+| `core/plugin-host.js` | 清单与路由纯逻辑 | — | `normalizeManifest`（校验 id/file、冻结）、`resolveInitialTab`、`stepTab`；有 Node 单测 |
+| `plugins/manifest.js` | 有序插件清单 | — | 增删一条即装载/卸载整个标签页 |
+| `plugins/*.js` | 一标签页一文件 | 该标签页的业务模块 | `id` + `template()` + 可选 `init/onEnter/onLeave/hasData/load`；标签页标记的唯一来源 |
 | `theme.js` | 浅色/深色切换 | — | `localStorage` 持久化，`prefers-color-scheme` 回退 |
-| `utils.js` | 共享工具 | — | `escapeHtml`、`getSafeUrl`（白名单）、`fetchIndexOrAutoindex`（双源加载） |
+| `utils.js` | 共享工具 | — | `escapeHtml`、`slugify`、`getSafeUrl`（白名单）、`fetchIndexOrAutoindex`（双源加载） |
 | `constants.js` | 路径注册 | — | 所有 API 路由 + 库路径集中管理 |
-| `sanitizer.js` | HTML 清理 | — | 五层白名单：标签、属性、URL、class、style |
-| `footnotes.js` | 脚注预处理 | — | `[^id]` 定义 → 编号脚注 + 返回链接 |
+| `sanitizer.js` | HTML 清理 | — | 标签/属性/URL/class/style 白名单；未知标签**解包保留内容**，危险标签连子树删除；任务列表复选框强制 `disabled` |
+| `footnotes.js` | 脚注预处理 | `utils.js` | `[^id]` 定义 → 编号脚注 + 返回链接 |
+| `katex-loader.js` | 共享 KaTeX 加载器 | `constants.js` | 核心库 + auto-render 单一 Promise，`md-viewer` 与 TikZ 数学共用（不重复插脚本） |
 | `lightbox.js` | 图片灯箱 | — | 点击/ESC/背景关闭，焦点恢复 |
 | `dashboard.js` | 系统仪表盘 | `constants.js` | 8 卡片，30s 轮询 + 8s 超时，页面可见性暂停，渐进错误降级 |
 | `navigation.js` | 服务导航 | `utils.js`, `constants.js` | `config.json` 分组渲染，250ms 防抖搜索 |
@@ -231,16 +267,16 @@ Blog-termux/
 | `gallery.js` | 图片画廊 | `utils.js`, `lightbox.js`, `constants.js` | 缩略图网格，懒加载，250ms 防抖搜索 |
 | `models.js` | 模型可用性检测（tab 插件） | `constants.js`, `models-core.js` | 仅按钮触发，行状态实时更新，250ms 防抖搜索 + 状态筛选，请求 ID 竞态防护 |
 | `models-core.js` | 探测逻辑（纯函数，无 DOM） | — | `parseModelsResponse` / `extractErrorMessage` / `formatDuration` / 有界并发 `probeAllModels`，fetcher 可注入 |
-| `md-viewer.js` | Markdown 渲染引擎 | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `constants.js` | 完整管道：脚注 → 数学 → marked → 清理 → 图片路径 → 锚点 → Mermaid → TikZ → KaTeX |
+| `md-viewer.js` | Markdown 渲染引擎 | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `katex-loader.js`, `constants.js` | 完整管道：脚注 → 数学 → marked → 清理 → 图片路径 → 锚点 → Mermaid → TikZ → KaTeX |
 | `mermaid-renderer.js` | Mermaid 图表渲染 | `constants.js` | 懒加载 Mermaid → SVG，语法错误优雅降级 |
-| `tikz-renderer.js` | 基础 TikZ → SVG 渲染（入口） | `tikz/*`（14 个模块） | 零依赖客户端 TikZ 解析，支持节点、带箭头连线、圆、矩形、网格（对角端点、`step=N`、`\fill … grid`）、贝塞尔曲线、圆弧、函数曲线、`\foreach` 循环（含 `{a,b,...,z}` 中置省略号步长、遍历 `\coordinate` 名称的字符串循环变量）、`\pgfmathsetmacro`、颜色混合（`red!40!blue`）、KaTeX 数学节点、路径行内 `node[...]` 标签（`node[midway]` / `node[above right]` / `at (x,y)`）、**相对定位**（`below=of X` / `right=2.5cm of X` / `xshift` / `yshift`）、**样式定义**（`X/.style={…}`）、**节点锚点引用**（`at (X.south west)`）与 `$...$ 坐标运算`、最小尺寸（`minimum width/height`）。固定缩放：1 TikZ 单位 = 32px。逻辑已拆分到 `js/tikz/`，便于维护 |
+| `tikz-renderer.js` | TikZ → SVG 渲染（入口） | `tikz/*`（16 个模块） | 零依赖客户端 TikZ 解析，支持节点、带箭头连线、圆、矩形、网格（对角端点、`step=N`、`\fill … grid`）、贝塞尔曲线、圆弧、函数曲线、`\foreach` 循环（含 `{a,b,...,z}` 中置省略号步长、遍历 `\coordinate` 名称的字符串循环变量）、`\pgfmathsetmacro`、颜色混合（`red!40!blue`）、KaTeX 数学节点、路径行内 `node[...]` 标签（`node[midway]` / `node[above right]` / `at (x,y)`）、**相对定位**（`below=of X` / `right=2.5cm of X` / `xshift` / `yshift`）、**样式定义**（`X/.style={…}`）、**节点锚点引用**（`at (X.south west)`）与 `$...$ 坐标运算`、最小尺寸（`minimum width/height`）。固定缩放：1 TikZ 单位 = 32px。逻辑已拆分到 `js/tikz/`，便于维护 |
 | `sw.js` | Service Worker | — | Cache-first（静态）、SWR（文章/图片）、Network-first（入口）、Network-only（实时） |
 
 ### 核心模块详解
 
 #### dashboard.js — 系统仪表盘
 
-每 **30 秒** 轮询 `GET /api/dashboard`，带 **8 秒 AbortController 超时**。离开标签页或页面不可见时暂停轮询。错误降级：1 次失败 → 提示，2–5 次 → 过期指示，5 次以上 → 全部重置。
+每 **30 秒** 轮询 `GET /api/dashboard`，带 **8 秒 AbortController 超时**。离开标签页或页面不可见时暂停轮询。错误降级：1 次失败 → 提示，2–5 次 → 过期指示，6 次及以上 → 全部重置。
 
 **8 张卡片：**
 
@@ -325,13 +361,13 @@ Hugo Book 风格三栏布局。`Promise.allSettled` 同时获取 Markdown + HTML
 | 🟡 超时 | 30 秒内无响应 | `> 30000ms` |
 | ⚪ 不可达 | 网络层失败 | 错误信息 |
 
-列表中存在不等于可用，因此每个模型都会被真实调用一次。并发上限 6 + 单请求 30 秒超时，使 56 个模型的整轮检测控制在数分钟内，且每完成一个即增量刷新该行。再次点击按钮会中止在途轮次并重新开始；离开标签页则全部中止。解析、分类与调度位于 `models-core.js`（零 DOM 访问），由 `node js/models-core.test.mjs` 覆盖。
+列表中存在不等于可用，因此每个模型都会被真实调用一次。并发上限 6 + 单请求 30 秒超时，使 50 余个模型的整轮检测控制在数分钟内，且每完成一个即增量刷新该行。再次点击按钮会中止在途轮次并重新开始；离开标签页则全部中止。解析、分类与调度位于 `models-core.js`（零 DOM 访问），由 `node js/models-core.test.mjs` 覆盖。
 
 ---
 
 ## 📋 部署教程
 
-### 环境要求
+### 1. 环境要求
 
 | 组件 | 用途 | 安装 |
 |------|------|------|
@@ -345,7 +381,7 @@ Hugo Book 风格三栏布局。`Promise.allSettled` 同时获取 Markdown + HTML
 
 ### 2. 下载依赖库
 
-以下 5 个文件放入 `lib/`。**下载一次，后续完全离线。**
+以下 6 个文件（外加 KaTeX 的 `fonts/` 目录）放入 `lib/`。**下载一次，后续完全离线。**
 
 ```bash
 mkdir -p ~/Blog-termux/lib && cd ~/Blog-termux/lib
@@ -357,7 +393,7 @@ curl -sSLO https://cdn.jsdelivr.net/npm/katex/dist/contrib/auto-render.min.js
 curl -sSLO https://cdn.jsdelivr.net/npm/github-markdown-css/github-markdown.min.css
 curl -sSLO https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js
 
-ls -lh lib/   # 应显示 6 个文件，约 2.3MB
+ls -lh lib/   # 6 个文件 + fonts/，约 5MB
 ```
 
 ### 3. 配置 Nginx
@@ -431,7 +467,7 @@ nginx -t && nginx -s reload
 前提是 CLIProxyAPI 监听在局域网（`0.0.0.0` 而非仅 loopback），且 CORS 允许页面来源
 （其默认返回 `Access-Control-Allow-Origin: *`）。
 
-### 添加内容
+### 6. 添加内容
 
 | 内容类型 | 放入目录 | 发现方式 |
 |----------|----------|----------|
@@ -506,17 +542,26 @@ ps aux | grep crond                     # cron 是否运行？
 
 ```bash
 npm install     # 安装开发依赖
-npm run lint    # JS/CSS/Shell 代码检查
+npm run lint    # JS/CSS/Shell 代码检查（eslint js/ sw.js --ext .js,.mjs）
 npm run format  # 自动格式化
-npm test        # Node 测试套件（模型探测 + 集成契约 + 运行时 + tikz）
+npm test        # 插件宿主 + 插件契约 + app 冒烟 + sanitizer + 模型 + tikz
+bash build.sh   # 重建 CSS 并回写 SW 缓存版本（发布前必跑）
 ```
+
+### 新增标签页插件
+
+1. 新建 `js/plugins/<id>.js`，默认导出 `{ id, template(), init?, onEnter?, onLeave?, hasData?, load? }`；
+2. 在 [js/plugins/manifest.js](js/plugins/manifest.js) 增加 `{ id, label, icon, file: '<id>.js' }`；
+3. 把该文件加入 `sw.js` 的 `SHELL`（`build.sh` 会强制校验），新 CSS 登记到 `css/build.sh`。
+
+`npm test` 内含契约测试：上述任一处不同步都会直接失败。
 
 ### CI 工作流
 
 | Workflow | 触发条件 | 检查内容 |
 |----------|----------|----------|
-| `lint.yml` | PR 推送（仅 JS/CSS/Shell 变更时） | ESLint + Stylelint + ShellCheck |
-| `release.yml` | tag 推送 | lint 检查通过后构建打包发布 |
+| `lint.yml` | PR / push main | ESLint + Stylelint + ShellCheck **+ `npm test`** |
+| `release.yml` | tag 推送 | lint + 测试通过后构建打包发布 |
 
 ---
 
@@ -527,11 +572,12 @@ npm test        # Node 测试套件（模型探测 + 集成契约 + 运行时 + 
 | 🔌 零后端 | nginx autoindex + `DOMParser` 降级解析 |
 | 📦 零外部依赖 | 所有库本地化在 `lib/`，一次下载完全离线 |
 | 🔒 无 root | `cron.sh` 使用 `/proc/stat` / `free` / `df` / `ps` / `getprop` |
-| 🛡️ 安全 | 五层 HTML 白名单 + URL 白名单 + `escapeHtml` 转义 |
+| 🛡️ 安全 | HTML 标签/属性白名单（未知标签解包、危险标签删子树）+ URL 白名单 + `escapeHtml` 转义 |
 | 📡 离线 | Service Worker 四策略：cache-first、SWR、network-first、network-only |
 | 🌙 主题 | CSS 自定义属性 + `body.dark` 切换，系统偏好自动检测 |
-| 📱 响应式 | 3 断点（1024px / 639px / 400px），顶部标签 → 底部导航 |
-| ⚡ 性能 | 非活跃标签不请求，KaTeX 按需加载，dashboard 可见性暂停 |
+| 📱 响应式 | 4 断点（1199px / 1023px / 639px / 400px），顶部标签 → 底部导航 |
+| ⚡ 性能 | 仅加载当前标签页插件，KaTeX/Mermaid/TikZ 按需加载，dashboard 可见性暂停 |
+| 🔌 插件化 | 标签页由清单驱动的独立插件组成（init/onEnter/onLeave/hasData/load），`index.html` 只留挂载点 |
 | 🤖 模型探测 | 仅按钮触发，并发上限 6，单请求 30 秒超时，行状态增量更新 |
 | 🛡️ 竞态防护 | `AbortController` + 请求 ID 计数器，`Promise.allSettled` 多源容错 |
 | 🧹 代码质量 | JSDoc 全覆盖、ES Modules、ESLint + Prettier + Stylelint + CI 门禁 |

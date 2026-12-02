@@ -1,142 +1,310 @@
-import { Theme } from './theme.js';
-import { Lightbox } from './lightbox.js';
-import { Dashboard } from './dashboard.js';
-import { Navigation } from './navigation.js';
-import { Blog } from './blog.js';
-import { Gallery } from './gallery.js';
-import { Models } from './models.js';
-
 /**
  * @module app
- * @description 主控制器：启动流程、Tab 路由、事件绑定
+ * @description 插件宿主：启动流程、标签栏渲染、hash 路由、键盘导航、插件生命周期调度，
+ *              以及 Service Worker 注册与更新提示。
+ *
+ *              设计要点：index.html 只保留三个挂载点（顶部标签栏 / 区块容器 / 底部导航），
+ *              所有业务标签页都是 js/plugins/ 下的独立插件，清单见 plugins/manifest.js。
+ *              插件模块在**首次进入其标签页时**才动态 import，未访问的功能不加载、不执行。
  * @requires module:theme
  * @requires module:lightbox
- * @requires module:dashboard
- * @requires module:navigation
- * @requires module:blog
- * @requires module:gallery
- * @requires module:models
+ * @requires module:core/plugin-host
+ * @requires module:plugins/manifest
  */
 
 ('use strict');
 
-const TABS = ['dashboard', 'nav', 'blog', 'gallery', 'models'];
-let _currentTab = 'dashboard';
+import { Theme } from './theme.js';
+import { Lightbox } from './lightbox.js';
+import { normalizeManifest, resolveInitialTab, stepTab } from './core/plugin-host.js';
+import { PLUGIN_MANIFEST } from './plugins/manifest.js';
 
-let $tabBar, $sections, $bottomNav;
+/* ---- 模块级状态 ---- */
+
+// 归一化后的插件清单（冻结）
+let _plugins = [];
+// id → 运行时状态：{ id, label, entry, module, promise, el, entered }
+const _states = new Map();
+// 当前激活的插件 id
+let _current = null;
+// 激活序号：每次切换自增，用于丢弃"晚归"的插件加载/进入回调
+let _activation = 0;
+
+/* ---- DOM 引用（_init 时收集）---- */
+let _$tabBar = null;
+let _$bottomNav = null;
+let _$sections = null;
+
+/* ---- 标签栏渲染 ---- */
 
 /**
- *
- * @param tabId
+ * 按清单顺序把标签按钮写入顶部栏与底部导航。
+ * 两侧共用同一份 DOM 结构，点击/键盘事件分别绑定（见 _bindEvents）。
+ * @returns {void}
  */
-function _loadTabData(tabId) {
-    if (tabId === 'blog' && !Blog.hasArticles()) {
-        Blog.fetchArticles();
-    } else if (tabId === 'gallery' && !Gallery.hasImages()) {
-        Gallery.fetchImages();
-    } else if (tabId === 'models' && !Models.hasModels()) {
-        Models.fetchModels();
+function _buildTabs() {
+    const bars = [_$tabBar, _$bottomNav];
+    for (let i = 0; i < bars.length; i++) {
+        const bar = bars[i];
+        if (!bar) continue;
+        bar.textContent = '';
+        for (let j = 0; j < _plugins.length; j++) {
+            const plugin = _plugins[j];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'tab-btn';
+            btn.setAttribute('data-tab', plugin.id);
+            const icon = document.createElement('span');
+            icon.className = 'tab-icon';
+            icon.textContent = plugin.icon;
+            const label = document.createElement('span');
+            label.textContent = plugin.label;
+            btn.appendChild(icon);
+            btn.appendChild(document.createTextNode(' '));
+            btn.appendChild(label);
+            bar.appendChild(btn);
+        }
     }
 }
 
-/* ---- 标签页切换 ---- */
 /**
- *
- * @param tabId
+ * 同步激活态：按钮高亮 + 区块显隐。只操作已挂载的区块，未加载的插件没有 DOM。
+ * @param {string} id - 目标插件 id
+ * @returns {void}
  */
-function _switchTab(tabId) {
-    if (tabId === _currentTab) {
-        _loadTabData(tabId);
+function _applyActive(id) {
+    const bars = [_$tabBar, _$bottomNav];
+    for (let i = 0; i < bars.length; i++) {
+        const bar = bars[i];
+        if (!bar) continue;
+        const btns = bar.querySelectorAll('.tab-btn');
+        for (let j = 0; j < btns.length; j++) {
+            btns[j].classList.toggle('active', btns[j].getAttribute('data-tab') === id);
+        }
+    }
+    if (!_$sections) return;
+    const sections = _$sections.querySelectorAll('.content-section');
+    for (let k = 0; k < sections.length; k++) {
+        sections[k].classList.toggle('active', sections[k].id === 'sec-' + id);
+    }
+}
+
+/* ---- 插件加载与生命周期 ---- */
+
+/**
+ * 为插件创建区块容器（首次加载时），先放一个加载占位，避免切换瞬间白屏。
+ * @param {Object} state - 插件运行时状态
+ * @returns {HTMLElement} 区块元素
+ */
+function _mountSection(state) {
+    if (state.el && state.el.isConnected) return state.el;
+    const el = document.createElement('section');
+    el.className = 'content-section';
+    el.id = 'sec-' + state.id;
+    el.setAttribute('aria-label', state.label);
+    const loading = document.createElement('div');
+    loading.className = 'plugin-loading';
+    loading.textContent = '加载中…';
+    el.appendChild(loading);
+    _$sections.appendChild(el);
+    state.el = el;
+    return el;
+}
+
+/**
+ * 把插件加载失败的原始错误渲染成可读提示（不吞错，便于定位）。
+ * @param {Object} state - 插件运行时状态
+ * @param {*} err - 捕获到的异常
+ * @returns {void}
+ */
+function _renderPluginError(state, err) {
+    const el = _mountSection(state);
+    el.textContent = '';
+    const box = document.createElement('div');
+    box.className = 'plugin-error';
+    box.textContent = '插件加载失败（' + state.id + '）：' + ((err && err.message) || err);
+    el.appendChild(box);
+}
+
+/**
+ * 动态加载插件模块并首次挂载：import → 校验契约 → 写入模板 → init()。
+ * 同一插件只加载一次；失败后清空 promise 允许下次重试。
+ * @param {Object} state - 插件运行时状态
+ * @returns {Promise<Object>} 插件对象
+ */
+function _loadPlugin(state) {
+    if (state.module) return Promise.resolve(state.module);
+    if (state.promise) return state.promise;
+
+    // 先挂载带"加载中…"占位的区块：动态 import 期间用户至少能看到进度而非白屏
+    const el = _mountSection(state);
+    state.promise = import('./plugins/' + state.entry.file)
+        .then(function (mod) {
+            const plugin = mod && mod.default;
+            if (!plugin || plugin.id !== state.id) {
+                throw new Error('插件 id 与清单不一致（期望 ' + state.id + '，实际 ' + (plugin && plugin.id) + '）');
+            }
+            if (typeof plugin.template !== 'function') {
+                throw new Error('插件缺少 template() 函数');
+            }
+            el.innerHTML = plugin.template();
+            if (typeof plugin.init === 'function') plugin.init();
+            state.module = plugin;
+            return plugin;
+        })
+        .catch(function (err) {
+            state.promise = null;
+            throw err;
+        });
+
+    return state.promise;
+}
+
+/**
+ * 激活指定插件：确保模块已加载，按需触发 onEnter 与首次数据加载。
+ * 用 _activation 序号保证快速连续切换时只有最后一次的 onEnter/load 生效。
+ * @param {string} id - 插件 id
+ * @returns {Promise<void>}
+ */
+async function _ensureActive(id) {
+    const state = _states.get(id);
+    if (!state) return;
+
+    const seq = ++_activation;
+    let plugin;
+    try {
+        plugin = await _loadPlugin(state);
+    } catch (err) {
+        if (seq === _activation && _current === id) _renderPluginError(state, err);
         return;
     }
+    // 加载期间用户已切走 / 又点了别的插件：本次结果作废
+    if (seq !== _activation || _current !== id) return;
+    // 区块是加载成功后才挂载的，首帧的 _applyActive 找不到它，需在挂载后补一次
+    _applyActive(id);
 
-    // Dashboard 按 Tab 启停：离开/进入时控制轮询
-    if (_currentTab === 'dashboard') Dashboard.onTabLeave();
-    if (tabId === 'dashboard') Dashboard.onTabEnter();
-
-    // 模型 tab 离开时中止在途检测（一次性动作无 onTabEnter，进入即触发会违背"仅按钮触发"）
-    if (_currentTab === 'models') Models.onTabLeave();
-
-    if ($tabBar) {
-        $tabBar.querySelectorAll('.tab-btn').forEach(function (btn) {
-            btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
-        });
+    if (!state.entered) {
+        state.entered = true;
+        if (typeof plugin.onEnter === 'function') plugin.onEnter();
     }
 
-    if ($bottomNav) {
-        $bottomNav.querySelectorAll('.tab-btn').forEach(function (btn) {
-            btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
-        });
+    // 首次进入才拉数据；hasData 已为真时跳过（与旧版 _loadTabData 语义一致）
+    if (typeof plugin.load === 'function' && typeof plugin.hasData === 'function') {
+        let hasData = false;
+        try {
+            hasData = !!plugin.hasData();
+        } catch (e) {
+            hasData = false;
+        }
+        if (!hasData) {
+            Promise.resolve(plugin.load()).catch(function (err) {
+                console.warn('插件 ' + id + ' 数据加载失败:', err);
+            });
+        }
     }
-
-    if ($sections) {
-        $sections.forEach(function (sec) {
-            sec.classList.toggle('active', sec.id === 'sec-' + tabId);
-        });
-    }
-
-    _currentTab = tabId;
-    _loadTabData(tabId);
-    window.location.hash = tabId;
 }
 
-/* ---- 标签栏点击 ---- */
 /**
- *
- * @param e
+ * 停用插件：只有真正进入过的插件才回调 onLeave（避免对未初始化模块调用）。
+ * @param {Object} state - 插件运行时状态
+ * @returns {void}
+ */
+function _deactivate(state) {
+    if (!state || !state.entered) return;
+    state.entered = false;
+    const plugin = state.module;
+    if (plugin && typeof plugin.onLeave === 'function') plugin.onLeave();
+}
+
+/**
+ * 切换到指定插件。
+ * @param {string} id - 插件 id
+ * @param {boolean} updateHash - 是否同步写入 location.hash（用户点击为 true，初始化为 false）
+ * @returns {void}
+ */
+function _navigate(id, updateHash) {
+    if (!_states.has(id)) return;
+
+    if (_current !== id) {
+        if (_current) _deactivate(_states.get(_current));
+        _current = id;
+        _applyActive(id);
+    }
+    // 同一标签页重复点击时也走一次，确保首次数据加载不被漏掉；
+    // 同时补齐可能为空的 hash（首屏/返回后点当前 tab）。
+    if (updateHash && window.location.hash !== '#' + id) {
+        window.location.hash = '#' + id;
+    }
+    _ensureActive(id);
+}
+
+/* ---- 事件绑定 ---- */
+
+/**
+ * 标签栏点击（事件委托，顶部/底部共用）。
+ * @param {Event} e - 点击事件
+ * @returns {void}
  */
 function _onTabClick(e) {
     const btn = e.target.closest('.tab-btn');
     if (!btn) return;
     const tabId = btn.getAttribute('data-tab');
-    if (tabId) _switchTab(tabId);
+    if (tabId) _navigate(tabId, true);
 }
 
-/* ---- 标签栏键盘导航 ---- */
 /**
- *
- * @param e
+ * 标签栏键盘导航：左右方向键循环、Home/End 跳首尾。
+ * @param {Event} e - 键盘事件
+ * @returns {void}
  */
 function _onTabKeydown(e) {
     const btn = e.target.closest('.tab-btn');
     if (!btn) return;
     const bar = btn.closest('.tab-bar, .bottom-nav');
-    const btns = bar ? Array.from(bar.querySelectorAll('.tab-btn')) : [];
-    if (!btns.length) return;
+    if (!bar) return;
 
-    const idx = btns.indexOf(btn);
-    if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        const next = btns[(idx + 1) % btns.length];
+    const ids = _plugins.map(function (p) {
+        return p.id;
+    });
+    const current = btn.getAttribute('data-tab');
+    let target = null;
+
+    if (e.key === 'ArrowRight') target = stepTab(ids, current, 1);
+    else if (e.key === 'ArrowLeft') target = stepTab(ids, current, -1);
+    else if (e.key === 'Home') target = ids[0];
+    else if (e.key === 'End') target = ids[ids.length - 1];
+    if (!target) return;
+
+    e.preventDefault();
+    const next = bar.querySelector('.tab-btn[data-tab="' + target + '"]');
+    if (next) {
         next.focus();
         next.click();
-    } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        const prev = btns[(idx - 1 + btns.length) % btns.length];
-        prev.focus();
-        prev.click();
-    } else if (e.key === 'Home') {
-        e.preventDefault();
-        btns[0].focus();
-        btns[0].click();
-    } else if (e.key === 'End') {
-        e.preventDefault();
-        btns[btns.length - 1].focus();
-        btns[btns.length - 1].click();
     }
 }
 
-/* ---- 主题切换 ---- */
 /**
- *
+ * hash 路由：仅处理外部的后退/前进或手改地址，自身写入的 hash 会被跳过。
+ * @returns {void}
  */
-function _onThemeToggle() {
-    Theme.toggleTheme();
+function _onHashChange() {
+    const raw = window.location.hash.replace('#', '');
+    const ids = _plugins.map(function (p) {
+        return p.id;
+    });
+    // 浏览器返回到空 hash 时回退到默认标签页，避免"URL 是 /、界面却停在导航"的脱节。
+    const id = raw && _states.has(raw) ? raw : resolveInitialTab('', ids, ids[0]);
+    if (!id || !_states.has(id)) return;
+    if (id === _current) {
+        // 状态已在该 tab，但地址栏可能仍是空 hash：补写一次，保持 URL 可复制
+        if (window.location.hash !== '#' + id) window.location.hash = '#' + id;
+        return;
+    }
+    _navigate(id, false);
 }
 
-/* ---- 显示"站点已更新"提示条 ---- */
 /**
- * 检测到新版 Service Worker 等待激活时，展示刷新提示条（audit A8）。
+ * 显示"站点已更新"提示条（SW 新版本进入 waiting 时）。
  * 使用 DOM API 构建静态文本，无可信用户内容注入。
  * @returns {void}
  */
@@ -171,9 +339,8 @@ function _showUpdateToast() {
     document.body.appendChild(toast);
 }
 
-/* ---- 注册 Service Worker + 更新检测 ---- */
 /**
- * 注册 Service Worker，并在检测到新版本进入 waiting 时弹出刷新提示。
+ * 注册 Service Worker，并在新版本进入 waiting 时提示刷新。
  * @returns {void}
  */
 function _registerServiceWorker() {
@@ -200,55 +367,70 @@ function _registerServiceWorker() {
 }
 
 /* ---- 初始化 ---- */
+
 /**
- *
+ * 启动：校验清单、渲染标签栏、绑定事件、按 hash 激活初始插件。
+ * 清单非法时直接在页面展示错误（启动期失败必须显性）。
+ * @returns {void}
  */
 function _init() {
-    $tabBar = document.getElementById('tabBar');
-    $sections = document.querySelectorAll('.content-section');
-    $bottomNav = document.getElementById('bottomNav');
+    _$tabBar = document.getElementById('tabBar');
+    _$bottomNav = document.getElementById('bottomNav');
+    _$sections = document.getElementById('pluginSections');
+    if (!_$sections) return;
 
+    try {
+        _plugins = normalizeManifest(PLUGIN_MANIFEST);
+    } catch (err) {
+        const box = document.createElement('div');
+        box.className = 'plugin-error';
+        box.textContent = '插件清单无效：' + ((err && err.message) || err);
+        _$sections.appendChild(box);
+        return;
+    }
+
+    for (let i = 0; i < _plugins.length; i++) {
+        const p = _plugins[i];
+        _states.set(p.id, {
+            id: p.id,
+            label: p.label,
+            entry: p,
+            module: null,
+            promise: null,
+            el: null,
+            entered: false,
+        });
+    }
+
+    _buildTabs();
     Theme.initTheme();
     Lightbox.init();
 
-    // 先解析 hash 确定初始 tab（默认 dashboard）
-    const hash = window.location.hash.replace('#', '');
-    const initialTab = hash && TABS.indexOf(hash) !== -1 ? hash : 'dashboard';
-
-    // 注册 Dashboard 可见性监听器；仅当初始 tab 是 dashboard 时启动轮询
-    Dashboard.init();
-    if (initialTab === 'dashboard') Dashboard.onTabEnter();
-
-    Navigation.init();
-    Blog.init();
-    Gallery.init();
-    Models.init();
-
-    if ($tabBar) {
-        $tabBar.addEventListener('click', _onTabClick);
-        $tabBar.addEventListener('keydown', _onTabKeydown);
-    }
-    if ($bottomNav) {
-        $bottomNav.addEventListener('click', _onTabClick);
-        $bottomNav.addEventListener('keydown', _onTabKeydown);
-    }
-
-    const themeBtn = document.getElementById('themeToggleBtn');
-    if (themeBtn) themeBtn.addEventListener('click', _onThemeToggle);
-
-    // 激活初始 tab 的 UI 状态（dashboard 由 HTML 默认处理）
-    if (initialTab !== 'dashboard') {
-        _switchTab(initialTab);
-    } else {
-        _loadTabData(initialTab);
-    }
-
-    _registerServiceWorker();
-
-    window.addEventListener('hashchange', function () {
-        const nextHash = window.location.hash.replace('#', '');
-        if (nextHash && TABS.indexOf(nextHash) !== -1) _switchTab(nextHash);
+    const ids = _plugins.map(function (p) {
+        return p.id;
     });
+    const initial = resolveInitialTab(window.location.hash, ids, ids[0]);
+    // 首屏无 hash 时用 replaceState 补默认值：不新增历史记录，但地址栏可分享
+    if (!window.location.hash && window.history && window.history.replaceState) {
+        try {
+            window.history.replaceState(null, '', '#' + initial);
+        } catch (e) {
+            /* file:// 等环境可能禁止 replaceState，忽略即可 */
+        }
+    }
+    _navigate(initial, false);
+
+    if (_$tabBar) {
+        _$tabBar.addEventListener('click', _onTabClick);
+        _$tabBar.addEventListener('keydown', _onTabKeydown);
+    }
+    if (_$bottomNav) {
+        _$bottomNav.addEventListener('click', _onTabClick);
+        _$bottomNav.addEventListener('keydown', _onTabKeydown);
+    }
+
+    window.addEventListener('hashchange', _onHashChange);
+    _registerServiceWorker();
 }
 
 if (document.readyState === 'loading') {

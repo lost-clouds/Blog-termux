@@ -22,6 +22,24 @@ function _escapeHtml(str) {
         .replace(/"/g, '&quot;');
 }
 
+/* ---- 生成锚点 slug（标题锚点与脚注 id 共用）---- */
+/**
+ * 把标题/脚注 id 归一为可安全用于 URL 与 DOM id 的 slug。
+ * 保留中文（锚点可读性），其余非字母数字统一折叠为短横线。
+ *
+ * @param {string} text - 原始文本
+ * @param {string} [fallback='section'] - 归一后为空时的兜底值
+ * @returns {string} 归一化 slug
+ */
+function _slugify(text, fallback) {
+    const slug = String(text || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^\w\u4e00-\u9fff]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    return slug || fallback || 'section';
+}
+
 /* ---- 配置 URL 白名单：允许 http/https/mailto 与站内相对路径 ---- */
 /**
  * 校验 URL 是否在白名单内（http/https/mailto/站内相对路径）。
@@ -137,6 +155,7 @@ function _formatSize(bytes) {
 
 const Utils = {
     escapeHtml: _escapeHtml,
+    slugify: _slugify,
     getSafeUrl: _getSafeUrl,
     // 注：_formatSize/_parseAutoindex 仅在模块内被 fetchIndexOrAutoindex 使用，
     // 对外无引用，故不再导出（死代码清理）。

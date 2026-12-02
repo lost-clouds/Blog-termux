@@ -6,41 +6,22 @@ import { API } from './constants.js';
  * @requires module:constants
  *
  * 使用：import { Dashboard } from './dashboard.js'
+ *
+ * DOM 引用在 init() 中收集（而非模块顶层）：插件架构下模块先加载、区块后挂载，
+ * 顶层取元素会拿到 null。
  */
 
 ('use strict');
 
-/* ---- DOM 引用 ---- */
-const els = {
-    dataAge: document.getElementById('dataAge'),
-    deviceValue: document.getElementById('deviceValue'),
-    deviceSub: document.getElementById('deviceSub'),
-    cpuValue: document.getElementById('cpuValue'),
-    cpuSub: document.getElementById('cpuSub'),
-    cpuFill: document.getElementById('cpuFill'),
-    cpuClusters: document.getElementById('cpuClusters'),
-    memValue: document.getElementById('memValue'),
-    memFill: document.getElementById('memFill'),
-    swapValue: document.getElementById('swapValue'),
-    swapFill: document.getElementById('swapFill'),
-    swapRow: document.getElementById('swapRow'),
-    diskValue: document.getElementById('diskValue'),
-    diskFill: document.getElementById('diskFill'),
-    netValue: document.getElementById('netValue'),
-    netSub: document.getElementById('netSub'),
-    batteryValue: document.getElementById('batteryValue'),
-    batterySub: document.getElementById('batterySub'),
-    batteryFill: document.getElementById('batteryFill'),
-    svcValue: document.getElementById('svcValue'),
-    svcSub: document.getElementById('svcSub'),
-    uptimeValue: document.getElementById('uptimeValue'),
-};
+/* ---- DOM 引用（init 时填充）---- */
+const els = {};
+let _inited = false;
 
 let _timer = null;
 let _fetchErrors = 0;
 let _fetching = false;
 let _tabActive = false;
-let _activeController = null; // 当前在途请求的 AbortController，供 _stop 主动中止（audit B6）
+let _activeController = null; // 当前在途请求的 AbortController，供 _stop 主动中止
 let _stopRequested = false;
 
 /* 电池状态机（充电/放电/已满/未充电）→ 中文文案，模块级缓存避免每次轮询重建。 */
@@ -50,6 +31,35 @@ const BATTERY_STATUS_MAP = {
     FULL: '已充满',
     NOT_CHARGING: '未充电',
 };
+
+/**
+ * 收集全部卡片元素引用。
+ * @returns {void}
+ */
+function _cacheDom() {
+    els.dataAge = document.getElementById('dataAge');
+    els.deviceValue = document.getElementById('deviceValue');
+    els.deviceSub = document.getElementById('deviceSub');
+    els.cpuValue = document.getElementById('cpuValue');
+    els.cpuSub = document.getElementById('cpuSub');
+    els.cpuFill = document.getElementById('cpuFill');
+    els.cpuClusters = document.getElementById('cpuClusters');
+    els.memValue = document.getElementById('memValue');
+    els.memFill = document.getElementById('memFill');
+    els.swapValue = document.getElementById('swapValue');
+    els.swapFill = document.getElementById('swapFill');
+    els.swapRow = document.getElementById('swapRow');
+    els.diskValue = document.getElementById('diskValue');
+    els.diskFill = document.getElementById('diskFill');
+    els.netValue = document.getElementById('netValue');
+    els.netSub = document.getElementById('netSub');
+    els.batteryValue = document.getElementById('batteryValue');
+    els.batterySub = document.getElementById('batterySub');
+    els.batteryFill = document.getElementById('batteryFill');
+    els.svcValue = document.getElementById('svcValue');
+    els.svcSub = document.getElementById('svcSub');
+    els.uptimeValue = document.getElementById('uptimeValue');
+}
 
 /**
  * 设置元素文本。
@@ -68,6 +78,52 @@ function _setBar(el, pct) {
     if (!el) return;
     pct = Math.min(100, Math.max(0, parseFloat(pct) || 0));
     el.style.width = pct + '%';
+}
+
+/**
+ * 渲染 CPU 集群行（DOM API 构建，集群名来自 /proc 与 lscpu，不走 innerHTML）。
+ * @param {Object} clusters - 集群名 → { cores, usage, freq_max }
+ * @returns {void}
+ */
+function _renderClusters(clusters) {
+    const box = els.cpuClusters;
+    if (!box) return;
+    box.textContent = '';
+
+    const names = Object.keys(clusters || {});
+    if (names.length === 0) {
+        box.style.display = 'none';
+        return;
+    }
+
+    for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        const info = clusters[name] || {};
+        const cores = info.cores || 0;
+        const usage = parseFloat(info.usage) || 0;
+        const fmax = info.freq_max ? (info.freq_max / 1000).toFixed(1) : '?';
+
+        const row = document.createElement('div');
+        row.className = 'cluster-row';
+
+        const label = document.createElement('span');
+        label.className = 'cluster-label';
+        label.textContent = String(name);
+
+        const detail = document.createElement('span');
+        detail.className = 'cluster-detail';
+        detail.textContent = cores + ' 核 @ ' + fmax + 'GHz';
+
+        const pct = document.createElement('span');
+        pct.className = 'cluster-usage';
+        pct.textContent = usage.toFixed(1) + '%';
+
+        row.appendChild(label);
+        row.appendChild(detail);
+        row.appendChild(pct);
+        box.appendChild(row);
+    }
+    box.style.display = '';
 }
 
 /* ---- 更新 8 张卡片 ---- */
@@ -91,8 +147,8 @@ function _update(data) {
         if (data.timestamp && ageEl) {
             const ts = new Date(data.timestamp).getTime();
             const age = isNaN(ts) ? -1 : Math.floor((Date.now() - ts) / 1000);
-            let ageText = '',
-                ageClass = '';
+            let ageText = '';
+            let ageClass = '';
             if (age < 0) {
                 ageText = '';
                 ageClass = '';
@@ -109,6 +165,7 @@ function _update(data) {
             ageEl.textContent = ageText;
             ageEl.className = 'data-age' + (ageClass ? ' ' + ageClass : '');
         }
+
         // 1. 设备
         if (data.device) {
             _set(els.deviceValue, data.device.model || '--');
@@ -125,44 +182,14 @@ function _update(data) {
             _setBar(els.cpuFill, usage);
             const csub = [];
             if (data.cpu.cores) csub.push(data.cpu.cores + ' 核');
-            if (data.cpu.model && data.cpu.model !== '?' && data.cpu.model !== 'ARM')
+            if (data.cpu.model && data.cpu.model !== '?' && data.cpu.model !== 'ARM') {
                 csub.push(data.cpu.model);
+            }
             _set(els.cpuSub, csub.join(' · '));
         }
 
-        // 2.5 CPU 集群信息
-        const clustersEl = els.cpuClusters;
-        if (
-            clustersEl &&
-            data.cpu &&
-            data.cpu.clusters &&
-            Object.keys(data.cpu.clusters).length > 0
-        ) {
-            clustersEl.innerHTML = '';
-            for (const [name, info] of Object.entries(data.cpu.clusters)) {
-                const row = document.createElement('div');
-                row.className = 'cluster-row';
-                const cores = info.cores || 0;
-                const usage = parseFloat(info.usage) || 0;
-                const fmax = info.freq_max ? (info.freq_max / 1000).toFixed(1) : '?';
-                row.innerHTML =
-                    '<span class="cluster-label">' +
-                    name +
-                    '</span>' +
-                    '<span class="cluster-detail">' +
-                    cores +
-                    ' 核 @ ' +
-                    fmax +
-                    'GHz</span>' +
-                    '<span class="cluster-usage">' +
-                    usage.toFixed(1) +
-                    '%</span>';
-                clustersEl.appendChild(row);
-            }
-            clustersEl.style.display = '';
-        } else if (clustersEl) {
-            clustersEl.style.display = 'none';
-        }
+        // 2.5 CPU 集群信息：无数据时隐藏整块，避免留下空行
+        _renderClusters(data.cpu && data.cpu.clusters);
 
         // 3. 内存
         if (data.memory) {
@@ -213,8 +240,9 @@ function _update(data) {
             _set(els.netValue, data.network.ip);
             const nsub = [];
             if (data.network.iface) nsub.push(data.network.iface);
-            if (data.network.ipv6 && data.network.ipv6 !== '--')
+            if (data.network.ipv6 && data.network.ipv6 !== '--') {
                 nsub.push('IPv6: ' + data.network.ipv6);
+            }
             _set(els.netSub, nsub.join(' · '));
         } else {
             _set(els.netValue, '--');
@@ -229,8 +257,9 @@ function _update(data) {
             if (data.battery.status) {
                 bsub.push(BATTERY_STATUS_MAP[data.battery.status] || data.battery.status);
             }
-            if (data.battery.temp && parseFloat(data.battery.temp) > 0)
+            if (data.battery.temp && parseFloat(data.battery.temp) > 0) {
                 bsub.push(parseFloat(data.battery.temp).toFixed(1) + '°C');
+            }
             _set(els.batterySub, bsub.join(' · '));
         } else {
             _set(els.batteryValue, '--');
@@ -279,10 +308,18 @@ function _reset() {
     _set(els.svcValue, '--');
     _set(els.svcSub, '');
     _set(els.uptimeValue, '--');
+    // 失败重置必须连"结构型"残留一并清掉，否则数字已是 "--"、集群/SWAP/过期标记还停在旧值
+    if (els.swapRow) els.swapRow.style.display = 'none';
+    _renderClusters(null);
+    if (els.dataAge) {
+        els.dataAge.textContent = '';
+        els.dataAge.className = 'data-age';
+    }
 }
 
 /* ---- 获取数据（含请求去重 + 8s 超时）---- */
-/** 获取仪表盘数据（含请求去重 + 8s 超时）。 */ async function _fetchData() {
+/** 获取仪表盘数据（含请求去重 + 8s 超时）。 */
+async function _fetchData() {
     if (_fetching) return;
     _fetching = true;
     _stopRequested = false;
@@ -311,7 +348,6 @@ function _reset() {
             _set(els.deviceValue, '无数据');
             _set(els.deviceSub, '检查 cron.sh / nginx /api/dashboard');
         } else if (_fetchErrors <= 5) {
-            // 中间错误状态：更新数据新鲜度指示器显示过期
             const ageEl = els.dataAge;
             if (ageEl) {
                 ageEl.textContent = '数据可能过期';
@@ -341,7 +377,7 @@ function _start() {
 
 /* ---- 停止轮询 ---- */
 /**
- * 停止轮询。
+ * 停止轮询并中止在途请求。
  * @returns {void}
  */
 function _stop() {
@@ -349,7 +385,6 @@ function _stop() {
         clearInterval(_timer);
         _timer = null;
     }
-    // 中止在途请求，避免隐藏/离开后仍未完成并发在后台改 DOM（audit B6）
     if (_activeController) {
         _stopRequested = true;
         _activeController.abort();
@@ -360,6 +395,7 @@ function _stop() {
 /* ---- 页面可见性变化处理 ---- */
 /**
  * 页面可见性变化时自动启停轮询。
+ * @returns {void}
  */
 function _onVisibilityChange() {
     if (document.hidden) {
@@ -369,9 +405,9 @@ function _onVisibilityChange() {
     }
 }
 
-/* ---- Tab 进入/离开（由 app.js switchTab 调用）---- */
+/* ---- Tab 进入/离开（由插件宿主调用）---- */
 /**
- * 进入 Dashboard Tab：若页面可见则启动轮询。
+ * 进入 Dashboard 标签页：若页面可见则启动轮询。
  * @returns {void}
  */
 function _onTabEnter() {
@@ -380,19 +416,23 @@ function _onTabEnter() {
 }
 
 /**
- * 离开 Dashboard Tab 时停止轮询。
+ * 离开 Dashboard 标签页：停止轮询。
+ * @returns {void}
  */
 function _onTabLeave() {
     _tabActive = false;
     _stop();
 }
 
-/* ---- 初始化（仅注册监听器，不启动轮询）---- */
+/* ---- 初始化（缓存 DOM + 注册可见性监听，不启动轮询）---- */
 /**
- * 初始化：注册页面可见性变化监听器（不启动轮询）。
+ * 初始化：缓存当前区块内的卡片引用，并注册页面可见性监听。
  * @returns {void}
  */
 function _init() {
+    if (_inited) return;
+    _inited = true;
+    _cacheDom();
     document.addEventListener('visibilitychange', _onVisibilityChange);
 }
 

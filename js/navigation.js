@@ -14,6 +14,10 @@ import { API } from './constants.js';
 
 let _config = null;
 let _debounceTimer = null;
+// 在途加载标记：搜索/重复进入不会叠加请求
+let _loading = false;
+// 配置加载失败标记：区分"没有服务"与"配置文件拿不到"
+let _loadError = false;
 
 /* ---- DOM 引用缓存 ---- */
 let $navGrid, $navSearch;
@@ -22,26 +26,28 @@ let $navGrid, $navSearch;
 /**
  * 加载服务配置（带指数退避重试，最多 3 次）。
  * @param {number} [retries=3] - 重试次数
- * @returns {Promise<void>}
- */ async function _loadConfig(retries) {
+ * @returns {Promise<boolean>} 成功返回 true，重试耗尽返回 false
+ */
+async function _loadConfig(retries) {
     retries = retries || 3;
     for (let attempt = 0; attempt <= retries; attempt++) {
         try {
             const resp = await fetch(API.CONFIG);
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             _config = await resp.json();
-            return;
+            return true;
         } catch (err) {
             if (attempt === retries) {
                 console.error('Navigation: 配置加载失败', err);
                 _config = null;
-                return;
+                return false;
             }
             await new Promise(function (r) {
                 setTimeout(r, 1000 * Math.pow(2, attempt));
             });
         }
     }
+    return false;
 }
 
 /* ---- 渲染服务分组 ---- */
@@ -52,6 +58,17 @@ let $navGrid, $navSearch;
 function _render() {
     if (!$navGrid) return;
 
+    // 加载中优先于"暂无服务配置"：首次进入时 /config.json 可能较慢，
+    // 用户此时在搜索框输入会触发防抖重渲染，不能把占位文案改成"暂无"。
+    if (_loading) {
+        $navGrid.innerHTML = '<div class="nav-empty">加载中...</div>';
+        return;
+    }
+
+    if (_loadError) {
+        $navGrid.innerHTML = '<div class="nav-empty">配置加载失败，请检查 /config.json</div>';
+        return;
+    }
     if (!_config || !_config.services || _config.services.length === 0) {
         $navGrid.innerHTML = '<div class="nav-empty">暂无服务配置</div>';
         return;
@@ -63,13 +80,15 @@ function _render() {
     _config.services.forEach(function (group) {
         // config 里可能缺 items 字段（误配置），兜底为空数组避免 .filter 抛 TypeError
         const items = group.items || [];
-        // 过滤该分组下的服务项
+        // 过滤该分组下的服务项；name 缺失时按空串处理，避免 .toLowerCase() 抛错
         const filtered = query
             ? items.filter(function (item) {
+                  const name = String(item.name || '').toLowerCase();
                   return (
-                      item.name.toLowerCase().includes(query) ||
-                      (item.subtitle && item.subtitle.toLowerCase().includes(query)) ||
-                      (item.tag && item.tag.toLowerCase().includes(query))
+                      name.includes(query) ||
+                      (item.subtitle &&
+                          String(item.subtitle).toLowerCase().includes(query)) ||
+                      (item.tag && String(item.tag).toLowerCase().includes(query))
                   );
               })
             : items;
@@ -79,7 +98,7 @@ function _render() {
         html += '<div class="nav-group">';
         html += '<div class="nav-group-header">';
         html += '<span class="nav-group-icon">' + Utils.escapeHtml(group.icon || '📦') + '</span>';
-        html += '<span class="nav-group-name">' + Utils.escapeHtml(group.name) + '</span>';
+        html += '<span class="nav-group-name">' + Utils.escapeHtml(group.name || '未命名分组') + '</span>';
         html += '<span class="nav-group-count">' + filtered.length + '</span>';
         html += '</div>';
         html += '<div class="nav-items">';
@@ -92,11 +111,12 @@ function _render() {
                 html += ' href="' + Utils.escapeHtml(safeUrl) + '" target="_blank" rel="noopener"';
             }
             html +=
-                ' class="nav-card" title="' + Utils.escapeHtml(item.subtitle || item.name) + '">';
+                ' class="nav-card" title="' + Utils.escapeHtml(item.subtitle || item.name || '') + '">';
             html +=
                 '<span class="nav-card-icon">' + Utils.escapeHtml(item.icon || '🔗') + '</span>';
             html += '<span class="nav-card-body">';
-            html += '<span class="nav-card-name">' + Utils.escapeHtml(item.name) + '</span>';
+            html +=
+                '<span class="nav-card-name">' + Utils.escapeHtml(item.name || '未命名服务') + '</span>';
             if (item.subtitle) {
                 html += '<span class="nav-card-sub">' + Utils.escapeHtml(item.subtitle) + '</span>';
             }
@@ -127,23 +147,46 @@ function _search() {
     _debounceTimer = setTimeout(_render, 250);
 }
 
-/* ---- 初始化 ---- */
+/* ---- 初始化（只绑定事件，不拉数据）---- */
 /**
- * 初始化导航模块：加载配置、渲染、绑定搜索事件。
- * @returns {Promise<void>}
- */ async function _init() {
+ * 初始化导航模块：缓存 DOM 并绑定搜索事件。
+ * 配置加载延迟到首次进入标签页（Navigation.load），与插件懒加载语义一致。
+ * @returns {void}
+ */
+function _init() {
     $navGrid = document.getElementById('navGrid');
     $navSearch = document.getElementById('navSearch');
 
-    await _loadConfig();
-    _render();
-
-    // 搜索框事件绑定
     if ($navSearch) {
         $navSearch.addEventListener('input', _search);
     }
 }
 
-const Navigation = { init: _init };
+/**
+ * 按需加载服务配置并渲染（重复调用只发一次请求）。
+ * @returns {Promise<void>}
+ */
+function _load() {
+    if (_config || _loading) return Promise.resolve();
+    _loading = true;
+    // 重试前清掉上一轮失败标记，并在网格上立刻显示加载态（而非旧的错误文案）
+    _loadError = false;
+    if ($navGrid) $navGrid.innerHTML = '<div class="nav-empty">加载中...</div>';
+    return _loadConfig().then(function (ok) {
+        _loading = false;
+        _loadError = !ok;
+        _render();
+    });
+}
+
+/**
+ * 是否已拿到可渲染的服务配置。
+ * @returns {boolean}
+ */
+function _hasServices() {
+    return !!(_config && Array.isArray(_config.services) && _config.services.length > 0);
+}
+
+const Navigation = { init: _init, load: _load, hasServices: _hasServices };
 
 export { Navigation };

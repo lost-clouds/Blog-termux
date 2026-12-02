@@ -4,11 +4,14 @@ on:
   pull_request:
     paths:
       - 'js/**/*.js'
+      - 'js/**/*.mjs'
+      - 'index.html'
       - 'sw.js'
       - 'css/src/**/*.css'
       - 'cron.sh'
       - 'gen_index.sh'
       - 'css/build.sh'
+      - 'build.sh'
       - 'package.json'
       - 'package-lock.json'
       - '.eslintrc.json'
@@ -46,3 +49,5 @@ jobs:
         run: npm run lint:css
       - name: Lint Shell
         run: npm run lint:sh
+      - name: Run unit & integration tests
+        run: npm test

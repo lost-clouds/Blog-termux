@@ -6,8 +6,6 @@
 > Integrates system dashboard, service navigation, Markdown blog reader, image gallery, and LLM model availability checker — responsive across PC, tablet, and mobile.
 
 ![Dashboard + Navigation](example/example.png)
-![Blog — light theme](example/example0.png)
-![Blog — dark theme](example/example1.png)
 
 ---
 
@@ -25,10 +23,11 @@
 | 📡 **Offline ready** | Service Worker caching: articles/images available offline |
 | 🛡️ **Security** | 5-layer HTML sanitizer, URL whitelist validation, content escaping |
 | 🔧 **No root** | All system metrics collected without root privileges |
-| 🧹 **Code quality** | ES Modules + JSDoc + ESLint + Prettier + Stylelint + CI gate |
+| 🔌 **Plugin tabs** | Each tab is a self-contained plugin loaded on first visit; add/remove one entry in the manifest to plug/unplug a feature |
+| 🧹 **Code quality** | ES Modules + JSDoc + ESLint + Prettier + Stylelint + node test suites + CI gate |
 
 > Originally forked from [bastienwirtz/homer](https://github.com/bastienwirtz/homer), extensively rewritten into its current form.
-> See also: [Termux usage notes](Markdown/termux使用总结.md)
+> Every tab is a self-contained plugin (see [js/plugins/manifest.js](js/plugins/manifest.js)).
 
 ---
 
@@ -45,6 +44,7 @@ curl -sSLO https://cdn.jsdelivr.net/npm/katex/dist/katex.min.js
 curl -sSLO https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css
 curl -sSLO https://cdn.jsdelivr.net/npm/katex/dist/contrib/auto-render.min.js
 curl -sSLO https://cdn.jsdelivr.net/npm/github-markdown-css/github-markdown.min.css
+curl -sSLO https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js
 
 # 3. Configure Nginx
 cp example/Blog.conf $PREFIX/etc/nginx/conf.d/Blog.conf
@@ -78,7 +78,7 @@ index.html (SPA entry point)
   ├─ tab-bar ── [Dashboard] [Nav] [Blog] [Gallery] [Models]
   │             top bar on PC/tablet | bottom-fixed on mobile
   │
-  ├─ content (5 sections, 1 visible)
+  ├─ #pluginSections (5 plugin sections, 1 visible; injected by template())
   │   ├── #sec-dashboard    8 cards: device / CPU / memory / storage / network / battery / services / uptime
   │   ├── #sec-nav          grouped service cards with search filter
   │   ├── #sec-blog         3-column: sidebar | inline render | ToC, HTML articles open in new tab
@@ -91,19 +91,35 @@ index.html (SPA entry point)
 ### Script Load Chain
 
 ```
-main.js  →  app.js  →  theme.js, utils.js, lightbox.js
-                    →  dashboard.js   (constants.js)
-                    →  navigation.js  (utils.js, constants.js)
-                    →  blog.js        (utils.js, md-viewer.js, constants.js)
-                    →  gallery.js     (utils.js, lightbox.js, constants.js)
-                    →  models.js      (constants.js, models-core.js)
-                    →  models-core.js (pure logic — parsing/classification/concurrency, no DOM)
-                    →  md-viewer.js   (utils.js, sanitizer.js, footnotes.js, lightbox.js, constants.js)
-                    →  mermaid-renderer.js (constants.js)
-                    →  tikz-renderer.js   (forwards to tikz/* — no external deps)
+index.html
+  └─ marked.min.js (global) + main.js
+        └─ app.js — plugin host (tab bar, hash routing, lifecycle, SW)
+              ├─ theme.js / lightbox.js            always loaded
+              ├─ core/plugin-host.js               pure logic (Node-testable)
+              └─ plugins/manifest.js               ordered feature list
+                    ├─ ./dashboard.js → dashboard.js (constants.js)
+                    ├─ ./nav.js       → navigation.js (utils.js, constants.js)
+                    ├─ ./blog.js      → blog.js → md-viewer.js → sanitizer / footnotes
+                    │                            → mermaid-renderer.js (lazy mermaid lib)
+                    │                            → tikz-renderer.js   (lazy; only if a tikz block exists)
+                    ├─ ./gallery.js   → gallery.js (utils.js, lightbox.js)
+                    └─ ./models.js    → models.js (models-core.js — pure logic)
 ```
 
 All business JS uses **ES Modules** with explicit `import`/`export`. `main.js` is a single line `import './app.js'`. The only regular `<script>` is `lib/marked.min.js`.
+
+Each plugin module is imported **the first time its tab is activated** (`import('./plugins/' + file)`); plugins that were never visited are never fetched, parsed or executed. Adding a feature = new file in `js/plugins/` + one manifest entry.
+
+**What is (and is not) a plugin**
+
+| Layer | Examples | Plugin? | Reason |
+|-------|----------|---------|--------|
+| Tab-level feature | `plugins/dashboard.js`, `plugins/blog.js` | ✅ | Owns a section template, lifecycle and data loading; can be plugged/unplugged by editing one manifest line |
+| Feature logic | `dashboard.js`, `blog.js`, `models.js` | ❌ | Imported by exactly one plugin; kept separate so the plugin stays a thin adapter and logic stays Node-testable |
+| Shared renderers | `md-viewer.js`, `tikz/*`, `mermaid-renderer.js` | ❌ | Used by the blog plugin; the TikZ engine is itself lazy-imported only when an article contains a tikz block |
+| Pure logic | `models-core.js`, `core/plugin-host.js` | ❌ | DOM-free, unit-tested; a plugin wraps them |
+
+The manifest is deliberately **static** (no remote install): the site is offline-first and the Service Worker precaches each plugin module, so the list must be known at build time.
 
 ### Data Flow
 
@@ -137,30 +153,41 @@ supplies the CLIProxyAPI base URL and key, and `models.js` calls it directly fro
 
 ```
 Blog-termux/
-├── index.html                  # Single entry point — tabbed SPA
+├── index.html                  # Plugin host mount points (tab bar / sections / bottom nav)
 ├── config.json                 # Service navigation + CLIProxyAPI (proxyApi) config
 ├── cron.sh                     # System metrics collector (no root)
 ├── gen_index.sh                # Static index generator
 ├── sw.js                       # Service Worker (offline cache)
+├── build.sh                    # CSS build + content-hash cache version (sw.js / ?v=)
 ├── styleguide.md               # Coding standards (naming/comments/module boundaries/toolchain)
 │
 ├── css/
 │   ├── style.css               # Build output (generated by build.sh, do not edit)
 │   ├── build.sh                # Merge script
 │   └── src/                    # Only editable CSS source
+│       ├── _header.css         #   Table-of-contents header (comment only)
 │       ├── variables.css       #   CSS custom properties
 │       ├── base.css            #   Reset + typography
 │       ├── layout.css          #   Page layout
 │       ├── responsive.css      #   Responsive breakpoints
-│       ├── components/         #   12 component stylesheets
+│       ├── components/         #   13 component stylesheets (incl. plugins.css)
 │       └── themes/dark.css     #   Dark mode overrides
 │
 ├── js/                         # ES Modules (entry + business + tikz/ subsystem)
 │   ├── main.js                 #   Entry (import './app.js')
-│   ├── app.js                  #   Main controller (boot, routing, coordination)
+│   ├── app.js                  #   Plugin host: boot, tab bar, hash routing, lifecycle, SW
+│   ├── core/plugin-host.js     #   Manifest validation + routing helpers (pure, Node-tested)
+│   ├── plugins/                #   One self-contained plugin per tab
+│   │   ├── manifest.js         #     Ordered feature list (add/remove = plug/unplug)
+│   │   ├── dashboard.js        #     Dashboard tab template + lifecycle
+│   │   ├── nav.js              #     Navigation tab template + lifecycle
+│   │   ├── blog.js             #     Blog tab template + lifecycle
+│   │   ├── gallery.js          #     Gallery tab template + lifecycle
+│   │   └── models.js           #     Models tab template + lifecycle
 │   ├── theme.js                #   Theme manager
 │   ├── utils.js                #   Utilities + URL safelist validation
 │   ├── constants.js            #   Path constants
+│   ├── katex-loader.js         #   Shared KaTeX core + auto-render loader
 │   ├── sanitizer.js            #   HTML whitelist sanitizer
 │   ├── footnotes.js            #   Footnote preprocessor
 │   ├── lightbox.js             #   Image lightbox
@@ -173,7 +200,8 @@ Blog-termux/
 │   ├── mermaid-renderer.js      #   Mermaid chart renderer
 │   ├── md-viewer.js            #   Markdown rendering engine
 │   ├── tikz-renderer.js         #   TikZ → SVG entry (forwards to js/tikz/*)
-│   └── tikz/                   #   TikZ → SVG engine (split from a 1200-line monolith)
+│   ├── *.test.mjs              #   Node suites (plugin host + contract, app smoke, sanitizer, models, tikz)
+│   └── tikz/                   #   TikZ → SVG engine (16 modules, split from a monolith)
 │       ├── render.js           #     Orchestration: prepareTikzBlocks / renderTikz
 │       ├── script.js           #     Preprocess, statement split, foreach / macro expansion
 │       ├── context.js          #     Named coords, node boxes, loop vars, bounding box
@@ -183,7 +211,9 @@ Blog-termux/
 │       ├── units.js            #     Length-unit conversion (cm/mm/pt/px → TikZ units)
 │       ├── node.js             #     \node rendering (shape + text/math + relative positioning)
 │       ├── path.js             #     \draw / \fill path tokenization
+│       ├── path-tokenizer.js   #     Path token scanner (coords / operators / options)
 │       ├── shapes.js           #     circle / rectangle / grid / plot / arrowhead
+│       ├── shape-transform.js  #     Shape sampling under rotate/scale transforms
 │       ├── text.js             #     Display-length estimate, escapes, math split
 │       ├── math.js             #     KaTeX lazy-load + <foreignObject> math fill
 │       ├── color.js            #     Named / hex / TikZ mixing (red!40!blue)
@@ -197,11 +227,13 @@ Blog-termux/
 │   ├── marked.min.js
 │   ├── katex.min.js + .css
 │   ├── auto-render.min.js
+│   ├── mermaid.min.js
 │   └── github-markdown.min.css
 │
 ├── example/
 │   ├── Blog.conf               # Nginx config template
-│   └── example*.png            # Screenshots
+│   ├── resume.conf             # Optional /resume/ server block
+│   └── example.png             # Screenshot
 │
 ├── resume/                     # Self-contained resume sub-project
 │   ├── index.html
@@ -210,8 +242,8 @@ Blog-termux/
 │   └── js/resume.js
 │
 └── .github/workflows/
-    ├── lint.yml                # PR gate: JS/CSS/Shell checks
-    └── release.yml             # Tag release: build + package + Release
+    ├── lint.yml                # PR/push gate: JS/CSS/Shell lint + node tests
+    └── release.yml             # Tag release: lint + tests + build + package + Release
 ```
 
 ---
@@ -222,12 +254,16 @@ Blog-termux/
 
 | Module | Role | Dependencies | Key Implementation |
 |--------|------|-------------|-------------------|
-| `app.js` | Boot, tab routing, keyboard nav, SW registration | All modules | Ordered init, lazy-loads blog/gallery/models on first visit |
+| `app.js` | Plugin host: tab bar/sections, routing, lifecycle, SW | `core/plugin-host.js`, `plugins/manifest.js`, `theme.js`, `lightbox.js` | Builds tabs from the manifest, imports each plugin **on first visit**, discards late activations, renders load/error states |
+| `core/plugin-host.js` | Manifest + routing logic (pure) | — | `normalizeManifest` (id/file validation, freeze), `resolveInitialTab`, `stepTab`; Node-tested |
+| `plugins/manifest.js` | Ordered plugin registry | — | Add/remove one entry to plug/unplug a whole tab |
+| `plugins/*.js` | One file per tab | business module of that tab | `id` + `template()` + optional `init/onEnter/onLeave/hasData/load`; the only place tab markup lives |
 | `theme.js` | Light/dark toggle | — | `localStorage` persistence, `prefers-color-scheme` fallback |
-| `utils.js` | Shared utilities | — | `escapeHtml`, `getSafeUrl` (whitelist), `fetchIndexOrAutoindex` (dual-source) |
+| `utils.js` | Shared utilities | — | `escapeHtml`, `slugify`, `getSafeUrl` (whitelist), `fetchIndexOrAutoindex` (dual-source) |
 | `constants.js` | Path registry | — | All API routes + lib paths centralized |
-| `sanitizer.js` | HTML sanitizer | — | 5-layer whitelist: tags, attributes, URLs, classes, styles |
-| `footnotes.js` | Footnote preprocessor | — | `[^id]` definitions → numbered footnotes with backlinks |
+| `sanitizer.js` | HTML sanitizer | — | Whitelist tags/attrs/URLs/classes/styles; unknown tags are **unwrapped** (content kept), dangerous tags dropped with their subtree; task-list checkboxes forced `disabled` |
+| `footnotes.js` | Footnote preprocessor | `utils.js` | `[^id]` definitions → numbered footnotes with backlinks |
+| `katex-loader.js` | Shared KaTeX loader | `constants.js` | Single promise for core + auto-render; shared by `md-viewer` and TikZ math (no duplicate script tags) |
 | `lightbox.js` | Image lightbox | — | Click/ESC/backdrop close, focus restoration |
 | `dashboard.js` | System dashboard | `constants.js` | 8 cards, 30s polling + 8s timeout, visibility pause, progressive degradation |
 | `navigation.js` | Service navigation | `utils.js`, `constants.js` | `config.json` grouped rendering, 250ms debounced search |
@@ -235,9 +271,9 @@ Blog-termux/
 | `gallery.js` | Image gallery | `utils.js`, `lightbox.js`, `constants.js` | Thumbnail grid, lazy loading, 250ms debounced search |
 | `models.js` | Model availability probe (tab plugin) | `constants.js`, `models-core.js` | Button-triggered only, live row updates, 250ms debounced search + status filter, request-ID race protection |
 | `models-core.js` | Probe logic (pure, DOM-free) | — | `parseModelsResponse` / `extractErrorMessage` / `formatDuration` / bounded-concurrency `probeAllModels`, injectable fetcher |
-| `md-viewer.js` | Markdown renderer | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `constants.js` | Full pipeline: footnotes → math → marked → sanitize → image paths → anchors → KaTeX |
+| `md-viewer.js` | Markdown renderer | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `katex-loader.js`, `constants.js` | Full pipeline: footnotes → math → marked → sanitize → image paths → anchors → KaTeX |
 | `mermaid-renderer.js` | Mermaid chart renderer | `constants.js` | Lazy-loaded Mermaid → SVG, syntax error graceful degradation |
-| `tikz-renderer.js` | Basic TikZ → SVG renderer (entry) | `tikz/*` (14 modules) | Zero-dependency client-side TikZ parser, supports nodes, edges with arrows, circles, rectangles, grids (corner endpoints, `step=N`, `\fill … grid`), Bézier curves, arc, function plots, `\foreach` loops (including `{a,b,...,z}` mid-dot step lists and string loop vars over `\coordinate` names), `\pgfmathsetmacro`, colors (`red!40!blue`), math labels via KaTeX, inline `node[...]` labels on draw/fill paths (`node[midway]` / `node[above right]` / `at (x,y)`), **relative positioning** (`below=of X` / `right=2.5cm of X` / `xshift` / `yshift`), **style definitions** (`X/.style={…}`), **node-anchor references** (`at (X.south west)`) and `$...$` coordinate arithmetic, min sizes (`minimum width/height`). Fixed scale: 1 TikZ unit = 32px. Logic split into `js/tikz/` for modularity |
+| `tikz-renderer.js` | TikZ → SVG renderer (entry) | `tikz/*` (16 modules) | Zero-dependency client-side TikZ parser, supports nodes, edges with arrows, circles, rectangles, grids (corner endpoints, `step=N`, `\fill … grid`), Bézier curves, arc, function plots, `\foreach` loops (including `{a,b,...,z}` mid-dot step lists and string loop vars over `\coordinate` names), `\pgfmathsetmacro`, colors (`red!40!blue`), math labels via KaTeX, inline `node[...]` labels on draw/fill paths (`node[midway]` / `node[above right]` / `at (x,y)`), **relative positioning** (`below=of X` / `right=2.5cm of X` / `xshift` / `yshift`), **style definitions** (`X/.style={…}`), **node-anchor references** (`at (X.south west)`) and `$...$` coordinate arithmetic, min sizes (`minimum width/height`). Fixed scale: 1 TikZ unit = 32px. Logic split into `js/tikz/` for modularity |
 | `sw.js` | Service Worker | — | Cache-first (static), SWR (articles/images), Network-first (entry), Network-only (realtime) |
 
 ### Core Modules
@@ -329,13 +365,13 @@ Each probe issues `POST /v1/chat/completions` with `max_tokens: 1` and classifie
 | 🟡 Timeout | no response within 30s | `> 30000ms` |
 | ⚪ Unreachable | network-level failure | error message |
 
-A list entry does not guarantee usability, which is why every model is actually called. Bounded concurrency of 6 plus a 30s per-request timeout keeps a 56-model sweep to a couple of minutes; rows update incrementally as each probe settles. Re-clicking the button aborts the in-flight round and starts a new one; leaving the tab aborts everything. Parsing, classification and scheduling live in `models-core.js` (zero DOM access), covered by `node js/models-core.test.mjs`.
+A list entry does not guarantee usability, which is why every model is actually called. Bounded concurrency of 6 plus a 30s per-request timeout keeps a 50+ model sweep to a couple of minutes; rows update incrementally as each probe settles. Re-clicking the button aborts the in-flight round and starts a new one; leaving the tab aborts everything. Parsing, classification and scheduling live in `models-core.js` (zero DOM access), covered by `node js/models-core.test.mjs`.
 
 ---
 
 ## 📋 Deployment Guide
 
-### Requirements
+### 1. Requirements
 
 | Component | Purpose | Install |
 |-----------|---------|---------|
@@ -349,7 +385,7 @@ A list entry does not guarantee usability, which is why every model is actually 
 
 ### 2. Download Dependencies
 
-Place these 5 files in `lib/`. **Download once, then fully offline.**
+Place these 6 files (plus KaTeX's `fonts/`) in `lib/`. **Download once, then fully offline.**
 
 ```bash
 mkdir -p ~/Blog-termux/lib && cd ~/Blog-termux/lib
@@ -361,7 +397,7 @@ curl -sSLO https://cdn.jsdelivr.net/npm/katex/dist/contrib/auto-render.min.js
 curl -sSLO https://cdn.jsdelivr.net/npm/github-markdown-css/github-markdown.min.css
 curl -sSLO https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js
 
-ls -lh lib/   # Should show 6 files, ~2.3MB total
+ls -lh lib/   # 6 files + fonts/, ~5MB total
 ```
 
 ### 3. Configure Nginx
@@ -437,7 +473,7 @@ so an API on a different machine still works. Requires CLIProxyAPI to listen on 
 (`0.0.0.0`, not just loopback) and to allow the page origin in CORS (it returns
 `Access-Control-Allow-Origin: *` by default).
 
-### Add Content
+### 6. Add Content
 
 | Content type | Directory | Discovery |
 |-------------|-----------|-----------|
@@ -512,17 +548,26 @@ The project provides [`styleguide.md`](styleguide.md) defining complete code con
 
 ```bash
 npm install     # Install dev dependencies
-npm run lint    # JS/CSS/Shell code check
+npm run lint    # JS/CSS/Shell code check (eslint js/ sw.js --ext .js,.mjs)
 npm run format  # Auto-format
-npm test        # Node test suites (models probe + integration + runtime + tikz)
+npm test        # plugin host + contract + app smoke + sanitizer + models + tikz
+bash build.sh   # rebuild CSS + rewrite SW cache version (run before release)
 ```
+
+### Adding a tab plugin
+
+1. Create `js/plugins/<id>.js` exporting `{ id, template(), init?, onEnter?, onLeave?, hasData?, load? }`.
+2. Add `{ id, label, icon, file: '<id>.js' }` to [js/plugins/manifest.js](js/plugins/manifest.js).
+3. Add the file to `sw.js` `SHELL` (enforced by `build.sh`), register any new CSS in `css/build.sh`.
+
+`npm test` includes a contract test that fails if any of the above is out of sync.
 
 ### CI Workflows
 
 | Workflow | Trigger | Checks |
 |----------|---------|--------|
-| `lint.yml` | PR push (on JS/CSS/Shell changes) | ESLint + Stylelint + ShellCheck |
-| `release.yml` | Tag push | Lint pass (blocking) then build + package + release |
+| `lint.yml` | PR / push to main | ESLint + Stylelint + ShellCheck **+ `npm test`** |
+| `release.yml` | Tag push | Lint + tests (blocking) then build + package + release |
 
 ---
 
@@ -536,8 +581,9 @@ npm test        # Node test suites (models probe + integration + runtime + tikz)
 | 🛡️ Security | 5-layer HTML sanitizer + URL whitelist + `escapeHtml` on user content |
 | 📡 Offline | Service Worker 4 strategies: cache-first, SWR, network-first, network-only |
 | 🌙 Theming | CSS custom properties + `body.dark` toggle, system preference auto-detect |
-| 📱 Responsive | 3 breakpoints (1024px / 639px / 400px), top tabs → bottom nav on mobile |
-| ⚡ Performance | Inactive tabs don't fetch, KaTeX lazy-loaded, dashboard visibility pause |
+| 📱 Responsive | 4 breakpoints (1199px / 1023px / 639px / 400px), top tabs → bottom nav on mobile |
+| ⚡ Performance | Only the active tab's plugin is loaded; KaTeX/mermaid/TikZ lazy-loaded; dashboard visibility pause |
+| 🔌 Pluginisation | Tabs are manifest-driven plugins with `init/onEnter/onLeave/hasData/load`; `index.html` holds mount points only |
 | 🤖 Model probe | Button-triggered only, bounded concurrency 6, 30s per-request timeout, incremental rows |
 | 🛡️ Race protection | `AbortController` + request ID counter, `Promise.allSettled` multi-source |
 | 🧹 Code quality | JSDoc coverage, ES Modules, ESLint + Prettier + Stylelint + CI gate |

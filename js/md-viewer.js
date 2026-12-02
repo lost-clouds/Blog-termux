@@ -3,8 +3,8 @@ import { Lightbox } from './lightbox.js';
 import { sanitizeHtml } from './sanitizer.js';
 import { processFootnotes } from './footnotes.js';
 import { prepareMermaidBlocks, ensureMermaid, renderMermaid } from './mermaid-renderer.js';
-import { prepareTikzBlocks, renderTikz } from './tikz-renderer.js';
-import { API, LIBS } from './constants.js';
+import { ensureKatex } from './katex-loader.js';
+import { API } from './constants.js';
 
 /**
  * @module md-viewer
@@ -21,8 +21,9 @@ import { API, LIBS } from './constants.js';
 
 ('use strict');
 
-let _katexReady = false;
-let _katexPromise = null;
+// TikZ 引擎（16 个模块、约 3 千行）只在文章真的含 ```tikz 块时才加载：
+// 博客首页/普通文章不再为它付出解析成本（插件化后"按需加载"的延续）。
+let _tikzModule = null;
 const _tocBound = new WeakSet();
 const _imageBound = new WeakSet();
 
@@ -115,58 +116,6 @@ function _restoreMathBlocks(container, blocks) {
 }
 
 /**
- * 确保 katex 已加载，返回 Promise。
- * @returns {Promise<void>}
- */
-function _ensureKatex() {
-    if (_katexReady) return Promise.resolve();
-    if (_katexPromise) return _katexPromise;
-    if (typeof renderMathInElement !== 'undefined') {
-        _katexReady = true;
-        return Promise.resolve();
-    }
-
-    _katexPromise = new Promise(function (resolve, reject) {
-        const katexScript = document.createElement('script');
-        katexScript.src = LIBS.KATEX_JS;
-        katexScript.onload = function () {
-            const autoRenderScript = document.createElement('script');
-            autoRenderScript.src = LIBS.KATEX_AUTORENDER;
-            autoRenderScript.onload = function () {
-                _katexReady = true;
-                resolve();
-            };
-            autoRenderScript.onerror = function () {
-                _katexPromise = null;
-                reject(new Error('KaTeX auto-render 加载失败'));
-            };
-            document.head.appendChild(autoRenderScript);
-        };
-        katexScript.onerror = function () {
-            _katexPromise = null;
-            reject(new Error('KaTeX 核心库加载失败'));
-        };
-        document.head.appendChild(katexScript);
-    });
-
-    return _katexPromise;
-}
-
-/**
- * 生成 slug。
- * @param {string} text
- * @returns {string}
- */
-function _slugify(text) {
-    const slug = String(text || '')
-        .trim()
-        .toLowerCase()
-        .replace(/[^\w\u4e00-\u9fff]+/g, '-')
-        .replace(/^-+|-+$/g, '');
-    return slug || 'section';
-}
-
-/**
  * 生成不重复的 slug（追加编号）。
  * @param {string} base
  * @param {Set<string>} used
@@ -243,7 +192,7 @@ function _injectAnchors(container) {
     const used = new Set();
     container.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach(function (heading) {
         const text = _getHeadingText(heading);
-        heading.id = _uniqueSlug(_slugify(text), used);
+        heading.id = _uniqueSlug(Utils.slugify(text, 'section'), used);
 
         if (!heading.querySelector('.anchor')) {
             const anchor = document.createElement('a');
@@ -381,11 +330,34 @@ function _bindTocLinks(container, scrollEl, closeCtrlEl) {
 }
 
 /**
+ * 按需加载 TikZ 引擎并把 `<pre><code class="language-tikz">` 转成占位 div。
+ * 没有 tikz 块时直接返回 false，不触发 16 个模块的网络请求与解析。
+ * 失败时只警告并返回 false：文章其余内容仍应正常渲染。
+ *
+ * @param {HTMLElement} container - 已 sanitize 的渲染容器
+ * @returns {Promise<boolean>} 是否检测到并准备好 tikz 块
+ */
+async function _prepareTikz(container) {
+    if (!container) return false;
+    const blocks = container.querySelectorAll('pre code[class*="language-tikz"]');
+    if (!blocks.length) return false;
+    try {
+        if (!_tikzModule) _tikzModule = await import('./tikz-renderer.js');
+        _tikzModule.prepareTikzBlocks(container);
+        return true;
+    } catch (err) {
+        console.warn('TikZ 模块加载失败:', err.message);
+        return false;
+    }
+}
+
+/**
  * 渲染 Markdown 原始文本到目标元素：解析 → sanitize → 锚点 → KaTeX → 图片绑定。
  * @param {string} rawMarkdown - Markdown 原始文本
  * @param {HTMLElement} target - 目标渲染容器
  * @returns {Promise<HTMLElement>}
- */ async function _render(rawMarkdown, target) {
+ */
+async function _render(rawMarkdown, target) {
     if (!target) throw new Error('目标元素缺失');
     if (typeof marked === 'undefined') {
         throw new Error('Markdown 解析组件 (marked) 未加载');
@@ -403,7 +375,7 @@ function _bindTocLinks(container, scrollEl, closeCtrlEl) {
 
     // 将 <pre><code class="language-tikz"> 转换为 <div class="tikz">，
     // 供本地 TikZ → SVG 渲染器直接消费（与 Mermaid 同一步骤出场）
-    const hasTikz = prepareTikzBlocks(target);
+    const hasTikz = await _prepareTikz(target);
 
     _fixImagePaths(target);
     _injectAnchors(target);
@@ -422,19 +394,16 @@ function _bindTocLinks(container, scrollEl, closeCtrlEl) {
     }
 
     // TikZ 图片渲染（本地解析 → SVG，无需外部库）
-    if (hasTikz) {
-        renderTikz(target);
+    if (hasTikz && _tikzModule) {
+        _tikzModule.renderTikz(target);
     }
 
     // KaTeX 数学公式渲染（懒加载，检测到公式才加载库并渲染，避免无公式时全 DOM 扫描）
     // 门控条件：块级公式（mathBlocks）或行内 $...$ 公式（_extractMathBlocks 只提取块级，
     // 若文章仅含行内公式则 mathBlocks 为空，需单独探测，否则 KaTeX 永不被加载、$...$ 原样显示）
     if (mathBlocks.length > 0 || _hasInlineMath(protectedText)) {
-        try {
-            await _ensureKatex();
-        } catch (err) {
-            console.warn('KaTeX 加载失败:', err.message);
-        }
+        const katexOk = await ensureKatex();
+        if (!katexOk) console.warn('KaTeX 加载失败，公式降级为纯文本');
         _renderKatex(target);
     }
 

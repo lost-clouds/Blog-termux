@@ -10,14 +10,18 @@
  *   3.  顶部导航栏 (header)
  *   4.  标签页切换栏 (tab-bar)
  *   5.  内容区 (content-section)
- *   6.  仪表盘卡片 (dashboard)
- *   7.  服务导航卡片 (navigation)
- *   8.  博客文章列表 (blog)
- *   9.  图片画廊 (gallery)
- *   10. Markdown 正文内容 (markdown-content)
- *   11. 图片灯箱 (lightbox)
- *   12. 底部导航栏 (bottom-nav)
- *   13. 深色模式覆盖
- *   14. 响应式断点
- *   15. 浏览器兼容回退
+ *   6.  插件状态：加载占位 / 加载失败 (plugins)
+ *   7.  仪表盘卡片 (dashboard)
+ *   8.  服务导航卡片 (navigation)
+ *   9.  博客文章列表 (blog)
+ *   10. 图片画廊 (gallery)
+ *   11. 模型可用性检测 (models)
+ *   12. Markdown 正文内容 (markdown-content)
+ *   13. TikZ 图表 (tikz)
+ *   14. 图片灯箱 (lightbox)
+ *   15. 站点更新提示 (toast)
+ *   16. 底部导航栏 (bottom-nav)
+ *   17. 深色模式覆盖
+ *   18. 响应式断点
+ *   19. 浏览器兼容回退
  */

@@ -33,5 +33,16 @@
     ],
     "no-var": "error",
     "prefer-const": "warn"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["js/**/*.test.mjs", "js/*.test.mjs"],
+      "rules": {
+        "jsdoc/require-jsdoc": "off",
+        "jsdoc/require-param": "off",
+        "jsdoc/require-returns": "off",
+        "no-unused-vars": "off"
+      }
+    }
+  ]
 }

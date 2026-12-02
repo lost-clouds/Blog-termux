@@ -8,28 +8,15 @@
 'use strict';
 
 import { mathSplit, mathBody, plainText, mathToPlain, escapeHtml, unescapeHtml } from './text.js';
+import { ensureKatex as _runEnsureKatex } from '../katex-loader.js';
 
 /**
- * 从页面加载 KaTeX（已在全局则直接用；否则尝试动态加载存档路径）。
- * @returns {Promise<boolean>}
+ * 确保 KaTeX 可用：委托给全站共享加载器（与 md-viewer 共用同一个 Promise，
+ * 避免含数学的 TikZ 文章重复插入 <script>）。
+ * @returns {Promise<boolean>} 是否可用
  */
-export async function ensureKatex() {
-    if (typeof window !== 'undefined' && window.katex) return true;
-    // 非浏览器/无 DOM 环境：不要抛 ReferenceError，直接按“KaTeX 不可用”降级
-    if (typeof document === 'undefined') return false;
-    try {
-        const scr = document.createElement('script');
-        scr.src = 'lib/katex.min.js';
-        scr.async = false;
-        await new Promise(function (res, rej) {
-            scr.onload = res;
-            scr.onerror = rej;
-            document.head.appendChild(scr);
-        });
-    } catch (e) {
-        return false;
-    }
-    return !!window.katex;
+export function ensureKatex() {
+    return _runEnsureKatex();
 }
 
 /**

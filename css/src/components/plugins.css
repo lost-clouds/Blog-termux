@@ -1,0 +1,26 @@
+/**
+ * plugins.css
+ * 插件宿主的状态样式：加载占位与加载失败提示。
+ * 依赖变量：variables.css
+ */
+
+/* 插件模块动态 import 期间的占位文案 */
+.plugin-loading {
+    padding: 2rem 1rem;
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+}
+
+/* 插件加载失败：显性报错，不静默白屏 */
+.plugin-error {
+    margin: 1rem 0;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--color-danger);
+    border-radius: var(--radius-md);
+    background: var(--color-danger-bg);
+    color: var(--color-danger);
+    font-size: 0.85rem;
+    line-height: 1.5;
+    word-break: break-word;
+}

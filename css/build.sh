@@ -28,6 +28,7 @@ cat \
     "$SRC/layout.css" \
     "$SRC/components/header.css" \
     "$SRC/components/tabs.css" \
+    "$SRC/components/plugins.css" \
     "$SRC/components/dashboard.css" \
     "$SRC/components/navigation.css" \
     "$SRC/components/blog.css" \

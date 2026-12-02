@@ -28,6 +28,9 @@ jobs:
       - name: Lint check
         run: npm run lint
 
+      - name: Run unit & integration tests
+        run: npm test
+
       - name: Build CSS
         run: bash css/build.sh
 
@@ -82,12 +85,12 @@ jobs:
 
           ```bash
           cd ~/Blog-termux/lib
-          curl -sSfL https://cdn.jsdelivr.net/npm/marked/marked.min.js
-          curl -sSfL https://cdn.jsdelivr.net/npm/katex/dist/katex.min.js
-          curl -sSfL https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css
-          curl -sSfL https://cdn.jsdelivr.net/npm/katex/dist/contrib/auto-render.min.js
-          curl -sSfL https://cdn.jsdelivr.net/npm/github-markdown-css/github-markdown.min.css
-          curl -sSfL https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js
+          curl -sSfLO https://cdn.jsdelivr.net/npm/marked/marked.min.js
+          curl -sSfLO https://cdn.jsdelivr.net/npm/katex/dist/katex.min.js
+          curl -sSfLO https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css
+          curl -sSfLO https://cdn.jsdelivr.net/npm/katex/dist/contrib/auto-render.min.js
+          curl -sSfLO https://cdn.jsdelivr.net/npm/github-markdown-css/github-markdown.min.css
+          curl -sSfLO https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js
           ```
 
           ### 继续部署

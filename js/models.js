@@ -77,8 +77,6 @@ const STATUS_LABEL = {
  * @returns {void}
  */
 function init() {
-    els.section = document.getElementById('sec-models');
-    if (!els.section) return;
     els.list = document.getElementById('modelsList');
     els.search = document.getElementById('modelsSearch');
     els.filterBar = document.getElementById('modelsFilter');
@@ -157,6 +155,11 @@ async function fetchModels(force) {
         _probeController = null;
     }
     _probing = false;
+    // 刷新列表会作废在途探测：进度分子/分母与按钮文案必须同步归零，
+    // 否则旧轮的"检测中 x/56"会一直挂在界面上（下一轮探测前都不会复位）。
+    _probeDone = 0;
+    _probeTotal = 0;
+    _updateProbeUi();
 
     const controller = new AbortController();
     _listController = controller;
@@ -175,6 +178,17 @@ async function fetchModels(force) {
         // 作废（新一轮/离开 tab）：静默，UI 归新轮次接管
         if (err && err.name === 'AbortError') return;
         if (myId !== _listRequestId) return;
+        // 列表已失败且界面被错误提示替换：必须同时清空内存快照与行索引。
+        // 否则 rows 全部失效，点「检测可用性」仍会探测这批"看不见"的旧模型，
+        // 进度/汇总照常变化却没有任何行可更新（状态机不一致）。
+        _models = [];
+        _rowById = new Map();
+        _statusById = new Map();
+        _probing = false;
+        _probeDone = 0;
+        _probeTotal = 0;
+        _updateProbeUi();
+        _updateSummary();
         _renderError(_describeLoadError(err));
     } finally {
         if (_listController === controller) _listController = null;
