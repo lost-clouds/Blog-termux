@@ -19,6 +19,9 @@ let _loading = false;
 // 配置加载失败标记：区分"没有服务"与"配置文件拿不到"
 let _loadError = false;
 
+// 单次配置请求超时：避免请求悬挂时 _loading 永远为 true、重试永不触发。
+const CONFIG_TIMEOUT_MS = 8000;
+
 /* ---- DOM 引用缓存 ---- */
 let $navGrid, $navSearch;
 
@@ -31,8 +34,14 @@ let $navGrid, $navSearch;
 async function _loadConfig(retries) {
     retries = retries || 3;
     for (let attempt = 0; attempt <= retries; attempt++) {
+        // 每次尝试独立计时：用 AbortController 给单次请求设上限，
+        // 超时抛出的 AbortError 落入 catch，按普通失败参与退避重试。
+        const controller = new AbortController();
+        const timer = setTimeout(function () {
+            controller.abort();
+        }, CONFIG_TIMEOUT_MS);
         try {
-            const resp = await fetch(API.CONFIG);
+            const resp = await fetch(API.CONFIG, { signal: controller.signal });
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             _config = await resp.json();
             return true;
@@ -45,6 +54,8 @@ async function _loadConfig(retries) {
             await new Promise(function (r) {
                 setTimeout(r, 1000 * Math.pow(2, attempt));
             });
+        } finally {
+            clearTimeout(timer);
         }
     }
     return false;
@@ -69,7 +80,9 @@ function _render() {
         $navGrid.innerHTML = '<div class="nav-empty">配置加载失败，请检查 /config.json</div>';
         return;
     }
-    if (!_config || !_config.services || _config.services.length === 0) {
+    // services 必须是非空数组：非数组（误配置）时按"暂无配置"处理，
+    // 而不是让 .forEach/.length 在 .then 回调里抛错形成 unhandled rejection。
+    if (!_config || !Array.isArray(_config.services) || _config.services.length === 0) {
         $navGrid.innerHTML = '<div class="nav-empty">暂无服务配置</div>';
         return;
     }
@@ -78,8 +91,10 @@ function _render() {
 
     let html = '';
     _config.services.forEach(function (group) {
+        // 分组条目本身也可能非对象；兜底为 {} 让后续字段读取走默认值
+        if (!group || typeof group !== 'object') return;
         // config 里可能缺 items 字段（误配置），兜底为空数组避免 .filter 抛 TypeError
-        const items = group.items || [];
+        const items = Array.isArray(group.items) ? group.items : [];
         // 过滤该分组下的服务项；name 缺失时按空串处理，避免 .toLowerCase() 抛错
         const filtered = query
             ? items.filter(function (item) {

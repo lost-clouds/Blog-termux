@@ -16,7 +16,7 @@ const UNIT_CM = Object.freeze({
     in: 2.54,                    // 1in = 2.54cm
     pt: 1 / 28.452756,           // 1pt ≈ 1cm / 28.452756（TeX 基准）
     bp: 1 / 28.34646,            // 1bp ≈ 1cm / 28.34646（PostScript 点）
-    px: (96 / 2.54) / 100        // 1px @96dpi 折算到 TikZ 单位（约 0.377）
+    px: 2.54 / 96                // 1px @96dpi = 2.54cm/96 ≈ 0.02646cm
 });
 
 /**

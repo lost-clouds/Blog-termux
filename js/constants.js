@@ -12,6 +12,7 @@ const API = {
     DASHBOARD: '/api/dashboard',
     MARKDOWN_LIST: '/api/md/',
     MARKDOWN_FILE: '/Markdown/',
+    HTML_FILE: '/Html/',
     IMAGES_LIST: '/api/images/',
     HTML_LIST: '/api/html/',
     IMAGE_INDEX: '/Image/index.json',

@@ -446,7 +446,7 @@ globalThis.location = { href: 'http://otserver.local:7443/', hostname: 'otserver
 await Models.fetchModels(true);
 check(
     '跨设备:回环配置按页面主机改写',
-    lastModelsUrl === 'http://otserver.local:8317/v1/models?key=sk-test',
+    lastModelsUrl === 'http://otserver.local:8317/v1/models',
     lastModelsUrl
 );
 check(

@@ -117,6 +117,20 @@ function parseNodeHeader(rest) {
  * @returns {Object}
  */
 function mergeNodeOptions(opts, ctx) {
+    const o = parseOptions(expandStyles(opts, ctx));
+    // 显式选项里若有 posRef 的相对距离 posLen，转成 TikZ 单位
+    if (o.posLen != null) o.posDist = parseLength(o.posLen);
+    return o;
+}
+
+/**
+ * 把选项串中的样式名（来自 ctx.styles）展开为样式体，其余段原样保留。
+ * 节点与路径共用：否则 `\draw[myStyle]` 这类自定义样式只在 node 生效。
+ * @param {string} opts - 原始选项串
+ * @param {Object} ctx - 含 styles 的上下文
+ * @returns {string} 展开后的选项串
+ */
+export function expandStyles(opts, ctx) {
     let merged = opts || '';
     const styles = ctx && ctx.styles;
     if (styles) {
@@ -129,10 +143,7 @@ function mergeNodeOptions(opts, ctx) {
             })
             .join(',');
     }
-    const o = parseOptions(merged);
-    // 显式选项里若有 posRef 的相对距离 posLen，转成 TikZ 单位
-    if (o.posLen != null) o.posDist = parseLength(o.posLen);
-    return o;
+    return merged;
 }
 
 /**

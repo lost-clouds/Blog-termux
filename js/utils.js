@@ -59,6 +59,9 @@ function _getSafeUrl(url) {
         }
     }
 
+    // 浏览器会把 `\` 规范化为 `/`，因此 `/\evil.com` 等价于协议相对外链 `//evil.com`。
+    // 含反斜杠的路径一律拒绝，避免开放跳转。
+    if (raw.indexOf('\\') !== -1) return '';
     if (/^(#|\/(?!\/)|\.\/|\.\.\/)/.test(raw)) return raw;
     return '';
 }
@@ -113,7 +116,11 @@ function _formatSize(bytes) {
         const parent = link.parentElement;
         if (parent) {
             const txt = parent.textContent || '';
-            const dm = txt.match(/(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})/);
+            // nginx autoindex 默认日期为 "12-Nov-2026 09:23"（英文月份），
+            // 部分构建可能是 ISO "2026-11-12 09:23"；两种都识别，否则日期恒为 '?'
+            const dm =
+                txt.match(/(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})/) ||
+                txt.match(/(\d{1,2}-[A-Za-z]{3}-\d{4}\s+\d{2}:\d{2})/);
             if (dm) modified = dm[1];
             const sm = txt.match(/(\d+(?:\.\d+)?)\s*(K|M|G|bytes?)/i);
             if (sm) size = sm[1] + ' ' + sm[2];
@@ -150,7 +157,11 @@ function _formatSize(bytes) {
 
     const resp = await fetch(autoindexUrl);
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    return _parseAutoindex(resp, extPattern);
+    const items = await _parseAutoindex(resp, extPattern);
+    // autoindex 分支同样应用 mapper：blog 依赖它写入 item.type，
+    // 否则降级时侧栏按 type 分组会得到空列表（详见 blog.js）。
+    if (itemMapper) items.forEach(itemMapper);
+    return items;
 }
 
 const Utils = {

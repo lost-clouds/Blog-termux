@@ -113,7 +113,9 @@ function _render() {
                 Utils.escapeHtml(url) +
                 '" alt="' +
                 Utils.escapeHtml(img.name) +
-                '" loading="lazy" decoding="async" onerror="this.style.display=\'none\'">' +
+                // 不写内联 onerror：内联事件属性与严格 CSP 冲突，且缩略图加载失败
+                // 时直接隐藏会留下空白卡片；改由 CSS 的占位样式兜底。
+                '" loading="lazy" decoding="async">' +
                 '</div>' +
                 '<div class="gallery-info">' +
                 '<span class="gallery-name">' +

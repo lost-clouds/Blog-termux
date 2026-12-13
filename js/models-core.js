@@ -115,14 +115,14 @@ function resolveBaseUrl(baseUrl, pageLocation) {
 
 /**
  * 构造模型列表接口地址（GET /v1/models）。
- * Key 走查询串而非 Authorization 头：与部署方验证过的 curl 调用方式一致，
- * 且 GET 为简单请求，无需 CORS 预检。
+ * 密钥不再拼进查询串（会进服务端/代理访问日志），改由调用方放入 Authorization 头。
+ * CLIProxyAPI 的 CORS 预检已允许 Authorization，远程访问同样可用。
  *
  * @param {{baseUrl: string, apiKey: string}} apiConfig - API 地址与密钥
  * @returns {string} 完整 URL
  */
 function _modelsUrl(apiConfig) {
-    return _trimBaseUrl(apiConfig.baseUrl) + '/models?key=' + encodeURIComponent(apiConfig.apiKey);
+    return _trimBaseUrl(apiConfig.baseUrl) + '/models';
 }
 
 /**
@@ -132,7 +132,22 @@ function _modelsUrl(apiConfig) {
  * @returns {string} 完整 URL
  */
 function _chatUrl(apiConfig) {
-    return _trimBaseUrl(apiConfig.baseUrl) + '/chat/completions?key=' + encodeURIComponent(apiConfig.apiKey);
+    return _trimBaseUrl(apiConfig.baseUrl) + '/chat/completions';
+}
+
+/**
+ * 构造带鉴权头的请求头对象。Key 为空时不带 Authorization（避免发出空 Bearer）。
+ *
+ * @param {{apiKey: string}} apiConfig - API 地址与密钥
+ * @param {Object} [extra] - 额外请求头（如 Content-Type）
+ * @returns {Object} 请求头
+ */
+function _authHeaders(apiConfig, extra) {
+    const headers = Object.assign({}, extra);
+    if (apiConfig && apiConfig.apiKey) {
+        headers.Authorization = 'Bearer ' + apiConfig.apiKey;
+    }
+    return headers;
 }
 
 /**
@@ -200,10 +215,15 @@ function parseModelsResponse(json) {
         throw new Error('模型列表响应缺少 data 数组');
     }
     const models = [];
+    // 去重：上游渠道可能对同一模型 id 返回多条，重复 id 会让 models.js 的
+    // id→行映射覆盖、进度分母与实际行数错配，因此这里只保留首条。
+    const seen = new Set();
     for (let i = 0; i < json.data.length; i++) {
         const item = json.data[i];
         if (!item || typeof item !== 'object') continue;
         if (typeof item.id !== 'string' || !item.id) continue;
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
         models.push({
             id: item.id,
             ownedBy:
@@ -273,6 +293,7 @@ async function fetchModelsList(apiConfig, options) {
     try {
         const resp = await fetcher(_modelsUrl(apiConfig), {
             method: 'GET',
+            headers: _authHeaders(apiConfig),
             signal: scoped.controller.signal,
         });
         if (!resp.ok) {
@@ -312,7 +333,7 @@ async function _probeOne(model, apiConfig, fetcher, timeoutMs, externalSignal) {
     try {
         const resp = await fetcher(_chatUrl(apiConfig), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: _authHeaders(apiConfig, { 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 model: model.id,
                 messages: [{ role: 'user', content: 'ping' }],

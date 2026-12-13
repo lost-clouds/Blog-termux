@@ -135,6 +135,10 @@ function testParseModelsResponse() {
     check('解析:owned_by 缺失降级为 --', models[2].ownedBy === '--');
 
     check('解析:空 data 数组返回空列表', parseModelsResponse({ data: [] }).length === 0);
+    check(
+        '解析:重复 id 去重只保留首条',
+        parseModelsResponse({ data: [{ id: 'gpt' }, { id: 'gpt' }, { id: 'other' }] }).length === 2
+    );
 
     let threw = false;
     try {
@@ -243,14 +247,21 @@ function testResolveBaseUrl() {
 async function testFetchModelsList() {
     const config = { baseUrl: 'http://127.0.0.1:8317/v1/', apiKey: 'sk-test' };
     let lastUrl = '';
+    let lastHeaders = null;
 
-    const okFetcher = async function (url) {
+    const okFetcher = async function (url, init) {
         lastUrl = url;
+        lastHeaders = (init && init.headers) || null;
         return makeJsonResp(200, { data: [{ id: 'a', owned_by: 'x' }] });
     };
     const models = await fetchModelsList(config, { fetcher: okFetcher });
     check('列表:返回标准化模型', models.length === 1 && models[0].id === 'a');
-    check('列表:URL 去尾斜杠并携带 key 查询串', lastUrl === 'http://127.0.0.1:8317/v1/models?key=sk-test', lastUrl);
+    check('列表:URL 去尾斜杠且不含 key', lastUrl === 'http://127.0.0.1:8317/v1/models', lastUrl);
+    check(
+        '列表:密钥走 Authorization Bearer 头',
+        !!lastHeaders && lastHeaders.Authorization === 'Bearer sk-test',
+        JSON.stringify(lastHeaders)
+    );
 
     let threwMsg = '';
     try {

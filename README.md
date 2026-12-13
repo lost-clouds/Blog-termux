@@ -346,7 +346,7 @@ Pure rendering module — no DOM lifecycle management. Complete 10-step pipeline
 | 7. Heading anchors | Auto-injected `#` permalinks with CJK slug support |
 | 8. Image binding | Delegated click → shared `Lightbox` |
 | 9. Math restoration | Restore placeholders + KaTeX lazy-load (gated on blocks or inline `$...$` math) |
-| 10. Chart rendering | Mermaid lazy render first, then TikZ → SVG (zero-dependency client-side: nodes, edges with arrows, circles, rectangles, grids, Bézier, **arc**, function plots, `\foreach` incl. `{a,b,...,z}` step lists & named-coordinate string vars, `\pgfmathsetmacro`, inline `node[...]` labels, math labels via KaTeX, **relative positioning `below=of X` / `right of X` / `xshift` / `yshift`**, **styles `X/.style`**, **anchor references & `$...$` coordinate arithmetic**); picture-level `[scale=]`/`node distance=` apply; fixed scale 1 unit = 32px |
+| 10. Chart rendering | Mermaid lazy render first, then TikZ → SVG (zero-dependency client-side: nodes, edges with arrows, circles, rectangles, grids, Bézier, **arc**, function plots, `\foreach` incl. `{a,b,...,z}` step lists & named-coordinate string vars, `\pgfmathsetmacro`, inline `node[...]` labels, math labels via KaTeX, **relative positioning `below=of X` / `right of X` / `xshift` / `yshift`**, **styles `X/.style`**, **anchor references & `$...$` coordinate arithmetic**, **polar `(a:r)` / `(a:b:r)`**, **`\path` invisible per TikZ semantics**, **styles apply to `\draw` paths too**, **`--` segments before a shape (circle/rectangle/grid) are no longer swallowed**); picture-level `[scale=]`/`node distance=` apply; fixed scale 1 unit = 32px |
 
 #### navigation.js — Service Navigation
 
@@ -462,7 +462,7 @@ Add a `proxyApi` block to the same `config.json`:
 | Field | Description |
 |-------|-------------|
 | `baseUrl` | CLIProxyAPI root ending in `/v1`, or a same-origin path such as `/proxy-api/v1` |
-| `apiKey` | Key sent as `?key=` (the format this deployment accepts) |
+| `apiKey` | Sent as an `Authorization: Bearer` header (CLIProxyAPI's CORS preflight allows it, so the key never appears in the URL or access logs) |
 
 **Cross-device access is handled automatically.** When the page is opened from another device
 (say `http://otserver.local:7443`), the browser would resolve a configured `127.0.0.1` to *its own*

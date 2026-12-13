@@ -69,6 +69,13 @@ function renderStatement(stmt, ctx) {
             });
         }
         case 'path':
+            // \path 在 TikZ 中默认不可见（只定义几何、供后续引用）；
+            // 旧实现与 \draw 合并，导致 \path (a)--(b); 被画成可见线。
+            // 这里仅登记命名坐标，不产生绘制。
+            return withStatementTransform(opts, { includeScale: false }, function () {
+                registerCoords(rest, ctx, parsePoint);
+                return { html: '', math: false };
+            });
         case 'draw':
             return withStatementTransform(opts, { includeScale: false }, function () {
                 registerCoords(rest, ctx, parsePoint);

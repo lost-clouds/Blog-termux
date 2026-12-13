@@ -14,7 +14,7 @@ import { parseOptions, lineWidth, dash } from './options.js';
 import { parsePoint } from './expr.js';
 import { picScale } from './context.js';
 import { circleShape, rectangleShape, gridShape, plotShape, arrowHead } from './shapes.js';
-import { renderNodeLabel } from './node.js';
+import { renderNodeLabel, expandStyles } from './node.js';
 import { tokenizePath } from './path-tokenizer.js';
 
 /**
@@ -158,7 +158,8 @@ function bracePathD(seg, o) {
  * @returns {{html:string, math:boolean}}
  */
 export function renderDraw(rest, opts, ctx, filled, isFill, fillOverride) {
-    const o = parseOptions(opts);
+    // 先展开 ctx.styles 中的样式名，再解析选项：否则 \draw[myStyle] 的样式不生效
+    const o = parseOptions(expandStyles(opts, ctx));
     // render.js 中 fill 与 filldraw 都传 isFill=true；用 fillOverride 是否显式传入
     // 来区分二者：filldraw 一定带 fillOverride，fill 不带。
     const isFillOnly = isFill === true && fillOverride === undefined;
@@ -184,30 +185,63 @@ export function renderDraw(rest, opts, ctx, filled, isFill, fillOverride) {
         return { html: html, math: hasMath };
     }
 
-    const shapeMatch = /\(([^)]*)\)\s*(circle|rectangle|grid)\s*\(([^)]*)\)/i.exec(drawRest);
-    if (shapeMatch) {
-        const kind = shapeMatch[2];
+    // 形状识别：形状可以出现在路径任意位置（典型是收尾，如 `(0,0)--(1,0) circle (0.5)`）。
+    // 旧实现只在开头匹配整条 rest，形状后直接 return，会吞掉前面的 -- 线段。
+    // 这里用"结尾锚定"的全局匹配定位形状子串，把形状之前的线段交给 tokenizer 单独渲染。
+    const shapeRe = /(\([^)]*\)\s*(?:circle|rectangle|grid)\s*\([^)]*\))/gi;
+    let shapeMatch;
+    let lastShape = null;
+    while ((shapeMatch = shapeRe.exec(drawRest))) {
+        lastShape = shapeMatch;
+    }
+    if (lastShape) {
+        const shapeText = lastShape[1];
+        const prefix = drawRest.slice(0, lastShape.index).trim();
+        const kind = shapeText.match(/(circle|rectangle|grid)\s*\(/i)[1].toLowerCase();
+        const strokeOverride = isFillOnly && !o.draw ? 'none' : undefined;
         let fr;
         let center = [0, 0];
         if (kind === 'circle') {
             // \fill 只填充不描边；\filldraw 与 \draw 保持描边（裸颜色即描边色）。
-            const strokeOverride = isFillOnly && !o.draw ? 'none' : undefined;
-            fr = circleShape(drawRest, o, ctx, isFill || filled, fillOverride || o.fill, strokeOverride);
-            center = parsePoint(shapeMatch[1], ctx);
+            fr = circleShape(shapeText, o, ctx, isFill || filled, fillOverride || o.fill, strokeOverride);
+            const cm = shapeText.match(/\(([^)]*)\)/);
+            center = cm ? parsePoint(cm[1], ctx) : [0, 0];
         } else if (kind === 'rectangle') {
-            const strokeOverride = isFillOnly && !o.draw ? 'none' : undefined;
-            fr = rectangleShape(drawRest, o, ctx, isFill || filled, strokeOverride);
-            const a = parsePoint(shapeMatch[1], ctx),
-                b = parsePoint(shapeMatch[3], ctx);
-            center = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            fr = rectangleShape(shapeText, o, ctx, isFill || filled, strokeOverride);
+            const rm = shapeText.match(/\(([^)]*)\)\s*rectangle\s*\(([^)]*)\)/i);
+            if (rm) {
+                const a = parsePoint(rm[1], ctx),
+                    b = parsePoint(rm[2], ctx);
+                center = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            }
         } else {
-            fr = gridShape(drawRest, o, ctx, isFill || filled, fillOverride || o.fill);
-            const a = parsePoint(shapeMatch[1], ctx),
-                b = parsePoint(shapeMatch[3], ctx);
-            center = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            fr = gridShape(shapeText, o, ctx, isFill || filled, fillOverride || o.fill);
+            const gm = shapeText.match(/\(([^)]*)\)\s*grid\s*\(([^)]*)\)/i);
+            if (gm) {
+                const a = parsePoint(gm[1], ctx),
+                    b = parsePoint(gm[2], ctx);
+                center = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            }
+        }
+        // 形状前的线段（如 `(0,0)--(1,0)`）单独渲染，与形状 HTML 合并，不再被吞
+        let prefixHtml = '';
+        if (prefix) {
+            const pre = tokenizePath(prefix, o, ctx);
+            if (pre && pre.d) {
+                const sw = lineWidth(o);
+                const stroke = resolveColor(
+                    isFillOnly && !o.draw ? 'none' : o.draw || o.bareColor,
+                    DEFAULT_STROKE
+                );
+                const fill = resolveColor(o.fill, isFill ? DEFAULT_STROKE : 'none');
+                prefixHtml =
+                    '<path d="' + pre.d + '" fill="' + fill + '" stroke="' + stroke +
+                    '" stroke-width="' + sw +
+                    '" stroke-linecap="round" stroke-linejoin="round" />';
+            }
         }
         const lab = inlineLabels(center);
-        return { html: fr.html + lab.html, math: lab.math };
+        return { html: prefixHtml + fr.html + lab.html, math: lab.math };
     }
 
     if (/\bplot\b/.test(drawRest)) {

@@ -64,15 +64,24 @@ async function _fetchIndexOrAutoindex(indexUrl, autoindexUrl, type) {
             _fetchIndexOrAutoindex(API.HTML_INDEX, API.HTML_LIST, 'html'),
         ]);
 
-        const markdownArticles = results[0].status === 'fulfilled' ? results[0].value : [];
-        const htmlArticles = results[1].status === 'fulfilled' ? results[1].value : [];
+        const markdownOk = results[0].status === 'fulfilled';
+        const htmlOk = results[1].status === 'fulfilled';
+        // 两个来源全部失败是真实故障（网络/服务端），不能折叠成"空列表成功"：
+        // 否则 _loaded 被置位，界面永远显示"无匹配"且无法重试。
+        if (!markdownOk && !htmlOk) {
+            throw new Error('文章索引全部加载失败');
+        }
+
+        const markdownArticles = markdownOk ? results[0].value : [];
+        const htmlArticles = htmlOk ? results[1].value : [];
 
         _articles = markdownArticles.concat(htmlArticles).sort(function (a, b) {
             return a.name.localeCompare(b.name);
         });
-        _loaded = true;
 
         _renderSidebar();
+        // 仅在渲染成功后标记已加载，避免渲染异常时卡在"失败但不可重试"状态
+        _loaded = true;
 
         const firstMd = _articles.find(function (a) {
             return a.type === 'markdown';
@@ -270,7 +279,12 @@ function _renderArticleGroup(list, type, queryActive) {
     if (type === 'html') {
         _currentFile = filename;
         _renderSidebar();
-        window.open('/Html/' + filename.split('/').map(encodeURIComponent).join('/'), '_blank');
+        // noopener：同源 HTML 文章若被投毒，新窗口无法通过 window.opener 反向操作主页面
+        window.open(
+            API.HTML_FILE + filename.split('/').map(encodeURIComponent).join('/'),
+            '_blank',
+            'noopener'
+        );
         if ($blogContent) {
             $blogContent.innerHTML =
                 '<div class="blog-content-placeholder">' +

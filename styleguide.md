@@ -314,7 +314,7 @@ refactor(utils): 拆分 getSafeUrl 的协议白名单逻辑
 | `blog.js` | `import { Blog }` | `utils.js` `md-viewer.js` `constants.js` | 文章列表与内联渲染 |
 | `gallery.js` | `import { Gallery }` | `utils.js` `lightbox.js` `constants.js` | 图片画廊 |
 | `models.js` | `import { Models }` | `constants.js` `models-core.js` | 模型可用性检测 tab：渲染、生命周期、竞态保护、筛选 |
-| `models-core.js` | `import` | 无 | 模型列表解析、探测结果分类、有界并发调度（纯逻辑，无 DOM，Node 可测） |
+| `models-core.js` | `import` | 无 | 模型列表解析（含去重）、探测结果分类、有界并发调度；密钥走 `Authorization: Bearer` 头（纯逻辑，无 DOM，Node 可测） |
 | `md-viewer.js` | `import { MarkdownRenderer }` | `marked`(全局) `utils.js` `constants.js` `sanitizer.js` `footnotes.js` `lightbox.js` `katex-loader.js` | Markdown 渲染引擎 |
 | `katex-loader.js` | `import { ensureKatex }` | `constants.js` | KaTeX 核心库 + auto-render 的唯一加载入口（单 Promise 去重） |
 | `mermaid-renderer.js` | `import` | `constants.js` | Mermaid 图表渲染（按需加载 mermaid 库） |

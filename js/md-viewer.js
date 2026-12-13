@@ -45,10 +45,11 @@ function _extractMathBlocks(text) {
      * @returns {string}
      */
     function processContent(content) {
+        // 数学块在 marked 解析前已被哨兵替换，不会再经过 Markdown 的 `\\` 转义，
+        // 因此这里不能把 `\\` 再加倍——否则矩阵/aligned 的换行会变成两个换行。
         return content
             .replace(/\\begin\{split\}/g, '\\begin{aligned}')
-            .replace(/\\end\{split\}/g, '\\end{aligned}')
-            .replace(/\\\\/g, '\\\\\\\\');
+            .replace(/\\end\{split\}/g, '\\end{aligned}');
     }
 
     // Phase 0: 提取围栏代码块 → 哨兵
@@ -214,9 +215,19 @@ function _injectAnchors(container) {
  * @returns {boolean}
  */
 function _hasInlineMath(text) {
-    // 行内公式：非 $$ 分隔，内容不含换行与 $，两侧不是 $（避免把 $$ 的边当行内）
+    // 行内公式：非 $$ 分隔，内容不含换行与 $，两侧不是 $（避免把 $$ 的边当行内）。
+    // 额外要求内容"像公式"：含数学符号/命令/数字/括号，或首尾不是空格——
+    // 否则 "costs $5 and $10" 这类货币文本会被误判，KaTeX 会把 "5 and " 当公式吞掉。
     // 不做长度上限，超长 $...$ 也应触发 KaTeX（audit B9）
-    return /(^|[^$\\])\$[^$\n$]+\$([^$]|$)/.test(text);
+    const re = /(^|[^$\\])\$([^$\n]+)\$([^$]|$)/g;
+    let m;
+    while ((m = re.exec(text))) {
+        const body = m[2];
+        // 判定为公式：无空格（如 x、\\alpha）或含数学符号（+ - * / ^ _ = { } < >）。
+        // "5 and " 有空格且无符号 → 视为货币文本，不算公式。
+        if (!/\s/.test(body) || /[\\^_{}=<>+\-*/]/.test(body)) return true;
+    }
+    return false;
 }
 
 /**

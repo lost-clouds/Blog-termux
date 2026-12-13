@@ -342,7 +342,7 @@ Hugo Book 风格三栏布局。`Promise.allSettled` 同时获取 Markdown + HTML
 | 7. 标题锚点 | 自动注入 `#` 链接，支持中文 slug |
 | 8. 图片绑定 | 委托点击 → 共享 `Lightbox` |
 | 9. 数学恢复 | 恢复占位符 + KaTeX 懒加载（检测到块级或行内 `$...$` 才加载） |
-| 10. 图表渲染 | 先 Mermaid 懒渲染，后 TikZ → SVG（零依赖客户端，支持节点、带箭头连线、圆、矩形、网格、贝塞尔、圆弧、函数曲线、`\foreach` 循环（含 `{a,b,...,z}` 步长与命名坐标字符串变量）、`\pgfmathsetmacro`、行内 `node[...]` 标签、数学节点、**相对定位 `below=of X` / `right of X` / `xshift` / `yshift`**、**样式 `X/.style`**、**锚点引用与 `$...$` 坐标运算**）；整图 `[scale=]` 与 `node distance=` 生效，固定缩放 1 单位 = 32px |
+| 10. 图表渲染 | 先 Mermaid 懒渲染，后 TikZ → SVG（零依赖客户端，支持节点、带箭头连线、圆、矩形、网格、贝塞尔、圆弧、函数曲线、`\foreach` 循环（含 `{a,b,...,z}` 步长与命名坐标字符串变量）、`\pgfmathsetmacro`、行内 `node[...]` 标签、数学节点、**相对定位 `below=of X` / `right of X` / `xshift` / `yshift`**、**样式 `X/.style`**、**锚点引用与 `$...$` 坐标运算**、**极坐标 `(a:r)` / `(a:b:r)`**、**`\path` 按 TikZ 语义不可见**、**样式对 `\draw` 路径同样生效**、**形状（circle/rectangle/grid）前的 `--` 线段不再被吞**）；整图 `[scale=]` 与 `node distance=` 生效，固定缩放 1 单位 = 32px |
 
 #### navigation.js — 服务导航
 
@@ -458,7 +458,7 @@ nginx -t && nginx -s reload
 | 字段 | 说明 |
 |------|------|
 | `baseUrl` | CLIProxyAPI 根地址（以 `/v1` 结尾），也可写同源路径如 `/proxy-api/v1` |
-| `apiKey` | 以 `?key=` 形式传递的密钥（本部署接受的格式） |
+| `apiKey` | 以 `Authorization: Bearer` 请求头传递（CLIProxyAPI 的 CORS 预检已允许该头，密钥不再进入 URL/访问日志） |
 
 **跨设备访问已自动处理。** 从其他设备打开页面时（例如 `http://otserver.local:7443`），浏览器会把
 配置里的 `127.0.0.1` 解析成**用户自己那台设备**并报 `NetworkError`。因此页面会把回环地址
