@@ -389,5 +389,12 @@ check('切换:模型区块为激活态', modelsSection && modelsSection.classNam
 check('切换:博客区块退激活', sections.children[0].className.indexOf('active') === -1);
 check('切换:location.hash 同步', globalThis.window.location.hash === '#models');
 
+// 主题切换按钮：启动后点击应翻转 body.dark（718b857 重构曾漏掉绑定）
+const themeBtn = byId.get('themeToggleBtn');
+const beforeDark = body.className.indexOf('dark') !== -1;
+themeBtn.dispatch('click', {});
+const afterDark = body.className.indexOf('dark') !== -1;
+check('主题:点击按钮切换 body.dark', beforeDark !== afterDark, 'before=' + beforeDark + ' after=' + afterDark);
+
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : '\n' + failures + ' CHECK(S) FAILED');
 process.exit(failures === 0 ? 0 : 1);

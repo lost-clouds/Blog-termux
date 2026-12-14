@@ -404,6 +404,14 @@ function _init() {
 
     _buildTabs();
     Theme.initTheme();
+    // 主题切换按钮：initTheme 只应用已存主题，点击切换必须单独绑定。
+    // 718b857 插件化重构时漏掉了这行，导致按钮失效（仅剩 initTheme 的初始应用）。
+    const themeBtn = document.getElementById('themeToggleBtn');
+    if (themeBtn) {
+        themeBtn.addEventListener('click', function () {
+            Theme.toggleTheme();
+        });
+    }
     Lightbox.init();
 
     const ids = _plugins.map(function (p) {
