@@ -196,7 +196,11 @@ export function renderDraw(rest, opts, ctx, filled, isFill, fillOverride) {
     }
     if (lastShape) {
         const shapeText = lastShape[1];
-        const prefix = drawRest.slice(0, lastShape.index).trim();
+        // 形状的第一个坐标既是形状锚点，也是前序线段的终点：把它拼回 prefix，
+        // 否则 prefix 会以 `--` 结尾，tokenizer 只输出起点 M 而丢失线段。
+        const shapePoint = (shapeText.match(/\(([^)]*)\)/) || ['', ''])[1];
+        const prefix =
+            (drawRest.slice(0, lastShape.index).trim() + ' (' + shapePoint + ')').trim();
         const kind = shapeText.match(/(circle|rectangle|grid)\s*\(/i)[1].toLowerCase();
         const strokeOverride = isFillOnly && !o.draw ? 'none' : undefined;
         let fr;

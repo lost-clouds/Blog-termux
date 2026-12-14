@@ -259,10 +259,11 @@ export function parsePoint(inner, ctx) {
     // 命名坐标引用（含锚点 X.north east）
     const anchorPt = resolveAnchorRef(t, ctx);
     if (anchorPt) return anchorPt;
-    // 极坐标 (angle:radius)；(a:b:r) 取为 (a:r)（中间的 b 是角度单位，忽略）。
+    // 极坐标 (angle:radius)；(a:b:r) 取为 (a:r)（中间的 b 是角度单位或第三分量，忽略）。
     // 三个分量都可为 {expr}；末尾 $ 锚定，避免 (30:2) 因半径后残留冒号而回落到原点。
+    // 中间分量放宽为 [\w.]+，兼容 (30:2:1) 这类数字中间段。
     const polar =
-        /^(?:\{?)(-?[\d.]+)\s*:\s*(?:[a-zA-Z]+\s*:\s*)?(\{[^}]*\}|-?[\d.]+)$/.exec(t);
+        /^(?:\{?)(-?[\d.]+)\s*:\s*(?:[\w.]+\s*:\s*)?(\{[^}]*\}|-?[\d.]+)$/.exec(t);
     if (polar) {
         const ang = (evalExpr(polar[1], ctx.vars) * Math.PI) / 180;
         const r = evalExpr(polar[2], ctx.vars);
