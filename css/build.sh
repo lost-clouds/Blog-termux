@@ -47,9 +47,10 @@ cat \
 # 与 build.sh 对 js 的 SHELL 校验对称，防止新增组件样式漏打包而静默失效。
 missing=""
 while IFS= read -r f; do
-    # cat 列表写成 "$SRC/components/x.css"，这里按相对 $SRC 的路径匹配
+    # cat 列表写成 "$SRC/components/x.css"（$SRC 为运行时变量，文件里是字面 "$SRC/..."）。
+    # 用单引号构造字面匹配串，避免本校验代码里的错误消息行造成自匹配。
     rel="${f#"$SRC/"}"
-    if ! grep -qF "\"$SRC/$rel\"" "$0"; then
+    if ! grep -qF "\"\$SRC/$rel\"" "$0"; then
         missing="${missing}  css/src/${rel}"
     fi
 done < <(find "$SRC" -name '*.css' | sort)
