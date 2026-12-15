@@ -76,6 +76,15 @@ const plugin = {
     load: function () {
         return Blog.fetchArticles();
     },
+
+    /**
+     * 离开标签页时中止在途正文请求，避免把用户主动离开误判为加载失败。
+     * 不重置已加载的文章列表，返回时侧栏保持原样。
+     * @returns {void}
+     */
+    onLeave: function () {
+        Blog.cancel();
+    },
 };
 
 export default plugin;

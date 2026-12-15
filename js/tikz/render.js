@@ -12,7 +12,7 @@ import { preprocess, expandScript, extractPreamble } from './script.js';
 import { createContext, registerCoords, pushScopeTransform, popScopeTransform } from './context.js';
 import { parsePoint } from './expr.js';
 import { parseOptions, buildTransformMatrix } from './options.js';
-import { renderNode } from './node.js';
+import { renderNode, expandStyles } from './node.js';
 import { renderDraw } from './path.js';
 import { escapeHtml } from './text.js';
 import { fillMathInSvg, ensureKatex } from './math.js';
@@ -68,14 +68,23 @@ function renderStatement(stmt, ctx) {
                 return { html: '', math: false };
             });
         }
-        case 'path':
-            // \path 在 TikZ 中默认不可见（只定义几何、供后续引用）；
-            // 旧实现与 \draw 合并，导致 \path (a)--(b); 被画成可见线。
-            // 这里仅登记命名坐标，不产生绘制。
+        case 'path': {
+            // \path 默认不可见，只定义几何、供后续引用（\path (a)--(b); 不画线）；
+            // 但 TikZ 中 \path[draw] / \path[fill] / \path[red] 会显式描边或填充，
+            // 因此只有选项里出现 draw/fill/裸颜色时才交给路径渲染器。
+            // 选项必须先 expandStyles，否则 \path[myStyle] 中的 draw/fill 识别不到。
+            const po = parseOptions(expandStyles(opts, ctx));
             return withStatementTransform(opts, { includeScale: false }, function () {
                 registerCoords(rest, ctx, parsePoint);
+                if (po.draw || po.fill || po.bareColor) {
+                    // isFill 仅在选项含 fill 时为真：\path[draw] 因此不填充（fill=none），
+                    // \path[fill] 走“仅填充”分支、描边取 none；\path[fill,draw] 二者兼有。
+                    const isFill = !!po.fill;
+                    return renderDraw(rest, opts, ctx, isFill, isFill);
+                }
                 return { html: '', math: false };
             });
+        }
         case 'draw':
             return withStatementTransform(opts, { includeScale: false }, function () {
                 registerCoords(rest, ctx, parsePoint);
@@ -89,7 +98,8 @@ function renderStatement(stmt, ctx) {
             // filldraw：既描边又填充。填充色优先用 fill 的，其次是裸颜色（如 filldraw[blue]），
             // 再次才是默认描边色。旧代码 o.fill 为空时误用 DEFAULT_STROKE 填充，
             // 导致 filldraw[blue] 的蓝色小圆点变成“暗心蓝圈”（点成了圈）。
-            const o = parseOptions(opts);
+            // 必须展开样式：否则 \filldraw[myStyle] 中定义的 fill 等选项不生效
+            const o = parseOptions(expandStyles(opts, ctx));
             const fillColor = o.fill || o.bareColor || DEFAULT_STROKE;
             return withStatementTransform(opts, { includeScale: false }, function () {
                 return renderDraw(rest, opts, ctx, true, true, fillColor);

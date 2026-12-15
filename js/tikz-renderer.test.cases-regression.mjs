@@ -122,4 +122,61 @@ export async function runRegressionCases({ render, check }) {
         m ? m[1] + ' -> ' + m[2] : svg.slice(0, 150)
     );
 }
+// 34. -| 直角连线：先水平后垂直，应产生 2 个 L 段，水平段 y 不变、垂直段 x 不变
+{
+    const svg = await render('\\draw (0,0) -| (2,1);');
+    const m = /d="M([^"]+)"/.exec(svg);
+    // M0 0 L64 0 L64 -32：水平段 y=0，垂直段 x=64
+    check(
+        '-| emits horizontal then vertical L',
+        m && /^M0 0L64 0L64 -32$/.test(m[1]),
+        m ? m[1] : svg.slice(0, 200)
+    );
+}
+// 35. |- 直角连线：先垂直后水平，垂直段 x 不变、水平段 y 不变
+{
+    const svg = await render('\\draw (0,0) |- (2,1);');
+    const m = /d="M([^"]+)"/.exec(svg);
+    // M0 0 L0 -32 L64 -32：垂直段 x=0，水平段 y=-32
+    check(
+        '|- emits vertical then horizontal L',
+        m && /^M0 0L0 -32L64 -32$/.test(m[1]),
+        m ? m[1] : svg.slice(0, 200)
+    );
+}
+// 36. \path[draw] 显式描边：应产生可见 path（旧实现一律不可见）
+{
+    const svg = await render('\\path[draw] (0,0)--(1,0);');
+    check(
+        '\\path[draw] renders visible path',
+        /<path d="M0 0L32 0"/.test(svg) && !/stroke="none"/.test(svg),
+        svg.slice(0, 200)
+    );
+}
+// 37. \path 无选项：维持不可见（不产生任何 path 元素）
+{
+    const svg = await render('\\path (0,0)--(1,0);');
+    check('\\path without opts stays invisible', !/<path/.test(svg), svg.slice(0, 200));
+}
+// 38. filldraw 样式展开：\filldraw[myStyle] 中 fill=red 必须生效（旧实现不展开样式）
+{
+    const svg = await render(
+        '\\begin{tikzpicture}[myStyle/.style={fill=red}]\\filldraw[myStyle] (0,0) circle (0.5);\\end{tikzpicture}'
+    );
+    check(
+        'filldraw[myStyle] fill resolves to red (#e53935)',
+        /fill="#e53935"/.test(svg),
+        svg.slice(0, 200)
+    );
+}
+// 39. 形状前线段继承 dash：\draw[dashed] (0,0)--(1,0) circle (0.5) 的前缀 path 需带 stroke-dasharray
+{
+    const svg = await render('\\draw[dashed] (0,0)--(1,0) circle (0.5);');
+    // 前缀线段 path：d="M0 0L32 0"，虚线数组应为 7,5
+    check(
+        'shape prefix path carries stroke-dasharray',
+        /<path d="M0 0L32 0"[^>]*stroke-dasharray="7,5"/.test(svg),
+        svg.slice(0, 300)
+    );
+}
 }

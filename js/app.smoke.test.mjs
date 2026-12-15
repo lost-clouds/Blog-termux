@@ -320,9 +320,14 @@ globalThis.document = {
     addEventListener: function () {},
 };
 
+const winListeners = {};
 globalThis.window = {
     location: { hash: '#blog', reload: function () {} },
-    addEventListener: function () {},
+    // 记录 window 级监听器，供测试手动触发 hashchange
+    addEventListener: function (type, fn) {
+        if (!winListeners[type]) winListeners[type] = [];
+        winListeners[type].push(fn);
+    },
     matchMedia: function () {
         return { matches: false };
     },
@@ -395,6 +400,23 @@ const beforeDark = body.className.indexOf('dark') !== -1;
 themeBtn.dispatch('click', {});
 const afterDark = body.className.indexOf('dark') !== -1;
 check('主题:点击按钮切换 body.dark', beforeDark !== afterDark, 'before=' + beforeDark + ' after=' + afterDark);
+
+// 非插件 hash（文章标题锚点 / 脚注）不应触发标签页切换：模拟 hashchange
+function fireHashChange(h) {
+    globalThis.window.location.hash = h;
+    (winListeners.hashchange || []).forEach(function (fn) {
+        fn({});
+    });
+}
+const modelsActiveBefore = modelsSection.className.indexOf('active') !== -1;
+fireHashChange('#fn-note-1');
+check(
+    '路由:非插件 hash 不切标签',
+    modelsSection.className.indexOf('active') !== -1 && modelsActiveBefore,
+    'stillModels=' + (modelsSection.className.indexOf('active') !== -1)
+);
+fireHashChange('#blog');
+check('路由:插件 hash 正常切标签', sections.children[0].className.indexOf('active') !== -1);
 
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : '\n' + failures + ' CHECK(S) FAILED');
 process.exit(failures === 0 ? 0 : 1);

@@ -84,7 +84,7 @@ Blog-termux/
 ### 3.1 模块系统
 
 - 统一使用 **ES Modules**（`import`/`export`），禁止新增 `window.X = ...` 式全局挂载。唯一例外是第三方库注入的全局（`window.katex`、`renderMathInElement`、`window.mermaid`），业务模块自身不挂 window。
-- 新模块默认使用 **具名导出**（`export function foo() {}`），不用 `export default`，便于 IDE 跳转和 tree-shaking。
+- 新模块默认使用 **具名导出**（`export function foo() {}`），不用 `export default`，便于 IDE 跳转和 tree-shaking。例外：插件模块 `js/plugins/*.js` 按宿主契约必须 `export default` 一个插件对象，不受此规则约束。
 - `main.js` 只做一件事：`import './app.js'`，不允许添加其他逻辑。
 - 依赖关系必须能从文件顶部的 `import` 语句直接读出。运行时动态 import 只允许两处已批准的懒加载：`md-viewer` 的 `import('./tikz-renderer.js')` 与插件宿主的 `import('./plugins/' + file)`；其余路径不得拼接。
 
@@ -158,23 +158,17 @@ const debouncedSearch = debounce(search, 250);
 
 ### 4.2 命名规范
 
-- 采用 **BEM**（Block\_\_Element--Modifier）：
+- 采用**扁平 kebab-case + 状态后缀**（如 `.dash-sub-row`），禁止 `__`/`--` 修饰符（stylelint 强制）：
   ```css
-  .card { }
-  .card__title { }
-  .card--highlighted { }
+  .dash-sub-row { }
+  .models-badge-available { }
   ```
 - CSS 自定义属性（变量）统一在 `variables.css` 声明，命名格式 `--<类别>-<用途>`：
   ```css
-  --color-bg-primary: #ffffff;
+  --bg-primary: #ffffff;
   --spacing-md: 12px;
   ```
 - 禁止在组件文件里写魔法数字颜色/间距，一律引用变量。
-
-> ⚠️ **门禁优先**：`.stylelintrc.json` 继承 `stylelint-config-standard`，其 `selector-class-pattern`
-> 强制 **kebab-case**，`__` / `--` 分隔符会被 `npm run lint:css` 判错。因此本仓库实际落地为
-> **扁平 kebab-case + 状态后缀**（如 `.dash-sub-row`、`.models-badge-available`、`.models-cell-time`），
-> 上面的 BEM 写法仅作语义分组参考；新增样式请勿使用 `__` / `--`，否则 CI 失败。
 
 ### 4.3 注释规范
 
@@ -192,7 +186,7 @@ const debouncedSearch = debounce(search, 250);
 
 ```css
 /* 平板及以下：导航栏从顶部横排切换为可滚动横条 */
-@media (max-width: 1200px) { ... }
+@media (max-width: 1199px) { ... }
 ```
 
 ---
@@ -307,7 +301,7 @@ refactor(utils): 拆分 getSafeUrl 的协议白名单逻辑
 | `utils.js` | `import { Utils }` | 无 | 通用工具函数（转义、URL 校验、格式化） |
 | `constants.js` | `import` | 无 | 路径常量 |
 | `sanitizer.js` | `import` | 无 | HTML 白名单过滤 |
-| `footnotes.js` | `import` | 无 | Markdown 脚注预处理 |
+| `footnotes.js` | `import` | `utils.js` | Markdown 脚注预处理 |
 | `lightbox.js` | `import` | 无 | 图片灯箱 |
 | `dashboard.js` | `import { Dashboard }` | `constants.js` | 系统状态轮询与渲染 |
 | `navigation.js` | `import { Navigation }` | `utils.js` `constants.js` | 服务导航渲染与搜索 |
@@ -315,19 +309,23 @@ refactor(utils): 拆分 getSafeUrl 的协议白名单逻辑
 | `gallery.js` | `import { Gallery }` | `utils.js` `lightbox.js` `constants.js` | 图片画廊 |
 | `models.js` | `import { Models }` | `constants.js` `models-core.js` | 模型可用性检测 tab：渲染、生命周期、竞态保护、筛选 |
 | `models-core.js` | `import` | 无 | 模型列表解析（含去重）、探测结果分类、有界并发调度；密钥走 `Authorization: Bearer` 头（纯逻辑，无 DOM，Node 可测） |
-| `md-viewer.js` | `import { MarkdownRenderer }` | `marked`(全局) `utils.js` `constants.js` `sanitizer.js` `footnotes.js` `lightbox.js` `katex-loader.js` | Markdown 渲染引擎 |
+| `md-viewer.js` | `import { MarkdownRenderer }` | `marked`(全局) `utils.js` `constants.js` `sanitizer.js` `footnotes.js` `lightbox.js` `katex-loader.js` `mermaid-renderer.js` | Markdown 渲染引擎 |
 | `katex-loader.js` | `import { ensureKatex }` | `constants.js` | KaTeX 核心库 + auto-render 的唯一加载入口（单 Promise 去重） |
 | `mermaid-renderer.js` | `import` | `constants.js` | Mermaid 图表渲染（按需加载 mermaid 库） |
 | `tikz-renderer.js` | `import`（动态） | `tikz/*` | TikZ → SVG 入口；仅在文章含 ```tikz 块时被 `md-viewer` 动态 import |
 | `tikz/*`（16 个模块） | `import` | 模块之间 | 脚本展开、坐标、表达式、路径、形状、颜色、文本、数学与 SVG 编排 |
-| `tikz/*`（16 个模块） | `import` | 模块之间 | 解析/坐标/路径/形状/颜色/文本/数学/K 轴渲染拆分，详见 README |
 | `app.js` | 不挂载 window | `core/plugin-host.js` `plugins/manifest.js` `theme.js` `lightbox.js` | 插件宿主：标签栏渲染、hash 路由、生命周期调度、SW 注册 |
 | `core/plugin-host.js` | `import` | 无 | 清单校验/冻结、初始 tab 解析、键盘步进（纯逻辑，Node 可测） |
 | `plugins/manifest.js` | `import { PLUGIN_MANIFEST }` | 无 | 标签页有序清单：增删一条即装载/卸载 |
 | `plugins/*.js` | `import`（默认导出） | 对应业务模块 | 单标签页插件：`template()` + `init/onEnter/onLeave/hasData/load` |
+| `core/plugin-host.test.mjs` | `node` | 无 | 清单校验、初始 tab 解析、键盘步进测试 |
 | `plugins.integration.test.mjs` | `node` | manifest/宿主/SW/CSS | 插件装配契约测试 |
-| `sanitizer.test.mjs` | `node` | 极简 DOM 桩 | 白名单/解包/URL/id/class/style/任务列表测试 |
 | `app.smoke.test.mjs` | `node` | `app.js` | 宿主启动/切换冒烟（最小 DOM 桩） |
+| `sanitizer.test.mjs` | `node` | 极简 DOM 桩 | 白名单/解包/URL/id/class/style/任务列表测试 |
+| `models-core.test.mjs` | `node` | 无 | 模型解析、探测分类、有界并发调度测试 |
+| `models.integration.test.mjs` | `node` | `models.js`/CSS/SW | 模型 tab 的 DOM id、CSS 类、状态与 SW 接线 |
+| `models.runtime.test.mjs` | `node` | `models.js` | 模型 init → fetch → probe → filter → leave 运行时链路 |
+| `tikz-renderer.test.mjs` | `node` | `tikz/*` | TikZ 引擎 core/history/audit 套件 |
 | `main.js` | — | `app.js` | 唯一入口，单行 import |
 | `resume/js/resume.js` | 独立 ES Module（自执行入口） | 无 | 个人简历渲染：主题切换/配置加载/DOM 渲染 |
 

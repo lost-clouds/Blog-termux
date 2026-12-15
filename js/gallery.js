@@ -19,6 +19,9 @@ const IMG_EXTS = /\.(png|jpg|jpeg|gif|svg|webp|bmp|ico)$/i;
 let _images = [];
 let _debounceTimer = null;
 let _fetching = false;
+// 请求序号：cancel() 递增它，使在途的旧请求返回后因序号不匹配而被丢弃。
+// Utils.fetchIndexOrAutoindex 不接受 signal，无法真正 abort，只能"标记本轮作废"。
+let _requestSeq = 0;
 
 /* ---- DOM 引用缓存 ---- */
 let $galleryGrid, $gallerySearch;
@@ -30,11 +33,15 @@ let $galleryGrid, $gallerySearch;
  */ async function _fetchImages() {
     if (_fetching) return;
     if (!$galleryGrid) return;
+    const seq = ++_requestSeq;
     _fetching = true;
     $galleryGrid.innerHTML = '<div class="gallery-loading">加载中...</div>';
 
     try {
         const results = await _fetchIndexOrAutoindex();
+
+        // 本轮已被 cancel() 作废（用户已离开标签页）：丢弃结果，不回写网格
+        if (seq !== _requestSeq) return;
 
         const seen = new Set();
         _images = results
@@ -50,11 +57,27 @@ let $galleryGrid, $gallerySearch;
 
         _render();
     } catch (err) {
+        // 用户主动离开导致的取消：静默返回，不能把主动离开渲染成"加载失败"
+        if (seq !== _requestSeq || (err && err.name === 'AbortError')) return;
         console.error('Gallery: 加载图片列表失败', err);
         $galleryGrid.innerHTML = '<div class="gallery-loading">加载失败，请检查配置</div>';
     } finally {
-        _fetching = false;
+        if (seq === _requestSeq) _fetching = false;
     }
+}
+
+/**
+ * 作废在途的图片列表请求（供插件 onLeave 调用）。
+ *
+ * Utils.fetchIndexOrAutoindex 不支持 signal，无法真正 abort 底层 fetch，
+ * 因此这里用请求序号标记本轮作废：在途请求返回后序号不匹配，结果被丢弃。
+ * 同时复位 _fetching，使返回标签页时可以重新拉取。
+ * 这样做是为了避免把用户主动离开误判为"加载失败"。
+ * @returns {void}
+ */
+function _cancel() {
+    ++_requestSeq;
+    _fetching = false;
 }
 
 /* ---- 优先 fetch index.json，404 时降级为解析 autoindex ---- */
@@ -190,6 +213,11 @@ function _init() {
 function _hasImages() {
     return _images.length > 0;
 }
-const Gallery = { init: _init, fetchImages: _fetchImages, hasImages: _hasImages };
+const Gallery = {
+    init: _init,
+    fetchImages: _fetchImages,
+    hasImages: _hasImages,
+    cancel: _cancel,
+};
 
 export { Gallery };

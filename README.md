@@ -51,7 +51,7 @@ cp example/Blog.conf $PREFIX/etc/nginx/conf.d/Blog.conf
 # Edit: replace /path/to/Blog-termux with the actual absolute path
 
 # 4. Setup dashboard cron (every 30s)
-# Add to crontab:
+# Add to crontab (both entries together make it once per 30s: minute 0s + 30s):
 #   * * * * * bash ~/Blog-termux/cron.sh ~/Blog-termux/dashboard.json
 #   * * * * * sleep 30; bash ~/Blog-termux/cron.sh ~/Blog-termux/dashboard.json
 
@@ -271,10 +271,10 @@ Blog-termux/
 | `gallery.js` | Image gallery | `utils.js`, `lightbox.js`, `constants.js` | Thumbnail grid, lazy loading, 250ms debounced search |
 | `models.js` | Model availability probe (tab plugin) | `constants.js`, `models-core.js` | Button-triggered only, live row updates, 250ms debounced search + status filter, request-ID race protection |
 | `models-core.js` | Probe logic (pure, DOM-free) | — | `parseModelsResponse` / `extractErrorMessage` / `formatDuration` / bounded-concurrency `probeAllModels`, injectable fetcher |
-| `md-viewer.js` | Markdown renderer | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `katex-loader.js`, `constants.js` | Full pipeline: footnotes → math → marked → sanitize → image paths → anchors → KaTeX |
+| `md-viewer.js` | Markdown renderer | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `katex-loader.js`, `constants.js`, `mermaid-renderer.js` | Full pipeline: footnotes → math → marked → sanitize → image paths → anchors → KaTeX |
 | `mermaid-renderer.js` | Mermaid chart renderer | `constants.js` | Lazy-loaded Mermaid → SVG, syntax error graceful degradation |
 | `tikz-renderer.js` | TikZ → SVG renderer (entry) | `tikz/*` (16 modules) | Zero-dependency client-side TikZ parser, supports nodes, edges with arrows, circles, rectangles, grids (corner endpoints, `step=N`, `\fill … grid`), Bézier curves, arc, function plots, `\foreach` loops (including `{a,b,...,z}` mid-dot step lists and string loop vars over `\coordinate` names), `\pgfmathsetmacro`, colors (`red!40!blue`), math labels via KaTeX, inline `node[...]` labels on draw/fill paths (`node[midway]` / `node[above right]` / `at (x,y)`), **relative positioning** (`below=of X` / `right=2.5cm of X` / `xshift` / `yshift`), **style definitions** (`X/.style={…}`), **node-anchor references** (`at (X.south west)`) and `$...$` coordinate arithmetic, min sizes (`minimum width/height`). Fixed scale: 1 TikZ unit = 32px. Logic split into `js/tikz/` for modularity |
-| `sw.js` | Service Worker | — | Cache-first (static), SWR (articles/images), Network-first (entry), Network-only (realtime) |
+| `sw.js` | Service Worker | — | Cache-first (static), SWR (articles / images / HTML pages / fonts), Network-first (entry), Network-only (realtime, incl. `/api/summary` — reserved, no frontend caller yet) |
 
 ### Core Modules
 
@@ -346,7 +346,7 @@ Pure rendering module — no DOM lifecycle management. Complete 10-step pipeline
 | 7. Heading anchors | Auto-injected `#` permalinks with CJK slug support |
 | 8. Image binding | Delegated click → shared `Lightbox` |
 | 9. Math restoration | Restore placeholders + KaTeX lazy-load (gated on blocks or inline `$...$` math) |
-| 10. Chart rendering | Mermaid lazy render first, then TikZ → SVG (zero-dependency client-side: nodes, edges with arrows, circles, rectangles, grids, Bézier, **arc**, function plots, `\foreach` incl. `{a,b,...,z}` step lists & named-coordinate string vars, `\pgfmathsetmacro`, inline `node[...]` labels, math labels via KaTeX, **relative positioning `below=of X` / `right of X` / `xshift` / `yshift`**, **styles `X/.style`**, **anchor references & `$...$` coordinate arithmetic**, **polar `(a:r)` / `(a:b:r)`**, **`\path` invisible per TikZ semantics**, **styles apply to `\draw` paths too**, **`--` segments before a shape (circle/rectangle/grid) are no longer swallowed**); picture-level `[scale=]`/`node distance=` apply; fixed scale 1 unit = 32px |
+| 10. Chart rendering | Mermaid lazy render first, then TikZ → SVG (zero-dependency client-side: nodes, edges with arrows, circles, rectangles, grids, Bézier, **arc**, function plots, `\foreach` incl. `{a,b,...,z}` step lists & named-coordinate string vars, `\pgfmathsetmacro`, inline `node[...]` labels, math labels via KaTeX, **relative positioning `below=of X` / `right of X` / `xshift` / `yshift`**, **styles `X/.style`**, **anchor references & `$...$` coordinate arithmetic**, **polar `(a:r)` / `(a:b:r)`**, **orthogonal `-|` / `|-` connectors**, **`\path[draw/fill]` visible per its options while a bare `\path` (no options) stays invisible**, **trig functions use TikZ degree convention (default degrees)**, **styles apply to `\draw` paths too**, **`--` segments before a shape (circle/rectangle/grid) are no longer swallowed**); picture-level `[scale=]`/`node distance=` apply; fixed scale 1 unit = 32px |
 
 #### navigation.js — Service Navigation
 

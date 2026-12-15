@@ -30,9 +30,11 @@ const UNIT_CM = Object.freeze({
 export function parseLength(lengthStr, vars) {
     const s = String(lengthStr == null ? '' : lengthStr).trim();
     if (!s) return 0;
-    // 纯数字（可选前导负号/小数）直接返回
+    // 纯数字（可选前导负号/小数）按 TeX 约定视作 pt：
+    // 与下方 "<数字><单位>" 分支缺省 'pt' 保持一致，否则同一数值
+    // 带不带单位会得到相差 28 倍的结果。
     const numOnly = /^-?[\d.]+$/.exec(s);
-    if (numOnly) return parseFloat(s);
+    if (numOnly) return parseFloat(s) * UNIT_CM.pt;
     // <符号><数字><单位> 形式
     const m = /^(-?)([\d.]+)\s*([a-zA-Z]+)?$/.exec(s);
     if (!m) return 0;

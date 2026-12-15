@@ -48,6 +48,14 @@ const plugin = {
     load: function () {
         return Navigation.load();
     },
+
+    /**
+     * 离开标签页时中止在途配置请求，避免把用户主动离开误判为加载失败。
+     * @returns {void}
+     */
+    onLeave: function () {
+        Navigation.cancel();
+    },
 };
 
 export default plugin;

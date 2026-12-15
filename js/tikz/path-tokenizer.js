@@ -45,6 +45,9 @@ export function tokenizePath(rest, o, ctx) {
 
     let i = 0;
     const n = raw.length;
+    // 直角连线 -| / |- 的待定方向：'h' 表示先水平到目标 x，'v' 表示先垂直到目标 y。
+    // TikZ 的拐点位置取决于"运算符 + 下一个坐标"，因此只能延迟到读到下一个坐标时补点。
+    let pendingCorner = null;
     while (i < n) {
         const ch = raw[i];
         if (/\s/.test(ch)) {
@@ -57,6 +60,21 @@ export function tokenizePath(rest, o, ctx) {
             const pt = parsePoint(rawCoord, ctx);
             const sx = XP(pt);
             const sy = YP(pt);
+            if (cur !== null && pendingCorner) {
+                // 先追加直角拐点：-| 拐点 = (目标 x, 当前 y)，|- 拐点 = (当前 x, 目标 y)。
+                // 拐点也记入 verts，包围盒才不会漏掉向外凸出的那一段。
+                const cx = pendingCorner === 'h' ? sx : XP(cur);
+                const cy = pendingCorner === 'h' ? YP(cur) : sy;
+                d += 'L' + cx + ' ' + cy;
+                verts.push({ x: cx, y: cy, raw: '' });
+                expandBounds(ctx, cx, cy);
+                const seg = [XP(cur), YP(cur), cx, cy];
+                if (!firstSeg) firstSeg = seg;
+                lastSeg = seg;
+                // 拐点（TikZ 单位）成为下一段的起点，供 L 段/边框偏移计算使用
+                cur = pendingCorner === 'h' ? [pt[0], cur[1]] : [cur[0], pt[1]];
+            }
+            pendingCorner = null;
             verts.push({ x: sx, y: sy, raw: rawCoord });
             expandBounds(ctx, sx, sy);
             if (cur === null) {
@@ -143,6 +161,13 @@ export function tokenizePath(rest, o, ctx) {
             // 只记录 closed 标志；Z 命令由 renderDraw 统一追加，
             // 否则会生成 M...ZZ 这类重复闭合路径（SVG 虽容错但不符合规范）。
             i += 5;
+            continue;
+        }
+        // 直角连线：-|（先水平后垂直）/ |-（先垂直后水平）。
+        // 旧实现只消费 '-'，'|' 被当作未知字符丢弃，于是 (a) -| (b) 退化成斜线。
+        if ((ch === '-' && raw[i + 1] === '|') || (ch === '|' && raw[i + 1] === '-')) {
+            pendingCorner = ch === '-' ? 'h' : 'v';
+            i += 2;
             continue;
         }
         if (ch === '-' || ch === '<' || ch === '>') {

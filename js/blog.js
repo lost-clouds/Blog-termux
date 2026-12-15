@@ -431,6 +431,24 @@ function _init() {
 }
 
 /**
+ * 中止在途的文章正文请求。
+ *
+ * 供插件 onLeave 调用：用户主动离开标签页时，在途请求理应被取消。
+ * 这里只取消正文请求，不清空 _articles，返回标签页时侧栏列表仍然保留，
+ * 不必重新拉取索引。
+ * 同时递增 _requestId，使已进入 MarkdownRenderer.render 阶段的迟到响应
+ * 也无法回写 DOM（render 本身不可中断）。
+ * @returns {void}
+ */
+function _cancel() {
+    if (_abortController) {
+        _abortController.abort();
+        _abortController = null;
+    }
+    ++_requestId;
+}
+
+/**
  * 检查是否已加载文章。
  * @returns {boolean}
  */
@@ -441,6 +459,7 @@ const Blog = {
     init: _init,
     fetchArticles: _fetchArticles,
     hasArticles: _hasArticles,
+    cancel: _cancel,
 };
 
 export { Blog };

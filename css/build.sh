@@ -43,6 +43,24 @@ cat \
     "$SRC/responsive.css" \
     > "$TMP"
 
+# 反向校验：css/src 下每个 .css 必须已登记在上面的 cat 列表里。
+# 与 build.sh 对 js 的 SHELL 校验对称，防止新增组件样式漏打包而静默失效。
+missing=""
+while IFS= read -r f; do
+    # cat 列表写成 "$SRC/components/x.css"，这里按相对 $SRC 的路径匹配
+    rel="${f#"$SRC/"}"
+    if ! grep -qF "\"$SRC/$rel\"" "$0"; then
+        missing="${missing}  css/src/${rel}"
+    fi
+done < <(find "$SRC" -name '*.css' | sort)
+if [ -n "$missing" ]; then
+    echo "css/build.sh: 以下 CSS 源未登记到合并列表，将不会被打包：" >&2
+    echo "$missing" >&2
+    echo "请把上述文件加入 css/build.sh 的 cat 列表后重跑。" >&2
+    rm -f "$TMP"
+    exit 1
+fi
+
 mv "$TMP" "$OUT"
 
 echo "构建完成: $OUT ($(wc -l < "$OUT") 行)"

@@ -55,10 +55,16 @@ else
     V="${FP:0:8}"
 fi
 
+# 版本号会进入 sed 与 URL，限制为十六进制串，防止 '/' '&' 等破坏替换
+case "$V" in
+    *[!0-9A-Za-z]*) echo "build.sh: VERSION 只能含字母数字: '$V'" >&2; exit 1 ;;
+esac
+
 echo "=> [3/3] 用版本号 '$V' 重写 sw.js CACHE 与 ?v= 查询串"
 # sw.js: CACHE 常量整体替换
 sed -i "s/const CACHE = 'blog-[^']*';/const CACHE = 'blog-${V}';/" sw.js
-# sw.js / index.html: 所有 ?v=<旧值> → ?v=<新值>（无 ?v= 的运行时懒加载库不受影响）
-sed -i "s/?v=[0-9A-Za-z]*/?v=${V}/g" sw.js index.html
+# sw.js / index.html: 只替换单/双引号字符串内 URL 的 ?v=<旧值>，不碰注释里的 ?v=
+# （sw.js 的 SHELL 用单引号，index.html 的 <link>/<script> 用双引号，两种都要覆盖）
+sed -i -E "s/([\"'][^\"']*\?v=)[0-9A-Za-z]+/\1${V}/g" sw.js index.html
 
 echo "构建完成: CACHE='blog-${V}'（sw.js 与 index.html 的 ?v= 已同步）"

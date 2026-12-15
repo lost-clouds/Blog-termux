@@ -48,6 +48,14 @@ const plugin = {
     load: function () {
         return Gallery.fetchImages();
     },
+
+    /**
+     * 离开标签页时作废在途的图片索引请求，避免把用户主动离开误判为加载失败。
+     * @returns {void}
+     */
+    onLeave: function () {
+        Gallery.cancel();
+    },
 };
 
 export default plugin;

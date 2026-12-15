@@ -238,10 +238,14 @@ export function renderDraw(rest, opts, ctx, filled, isFill, fillOverride) {
                     DEFAULT_STROKE
                 );
                 const fill = resolveColor(o.fill, isFill ? DEFAULT_STROKE : 'none');
+                // 前缀线段与主路径共用虚线设置，否则
+                // \draw[dashed] (0,0)--(1,0) circle (0.5) 只有圆是虚线、线段是实线。
+                const dsh = dash(o);
                 prefixHtml =
                     '<path d="' + pre.d + '" fill="' + fill + '" stroke="' + stroke +
                     '" stroke-width="' + sw +
-                    '" stroke-linecap="round" stroke-linejoin="round" />';
+                    '" stroke-linecap="round" stroke-linejoin="round"' +
+                    (dsh ? ' stroke-dasharray="' + dsh + '"' : '') + ' />';
             }
         }
         const lab = inlineLabels(center);

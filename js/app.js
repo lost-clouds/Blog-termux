@@ -99,7 +99,9 @@ function _applyActive(id) {
 function _mountSection(state) {
     if (state.el && state.el.isConnected) return state.el;
     const el = document.createElement('section');
-    el.className = 'content-section';
+    // 若正在挂载的就是当前激活标签，直接带上 active：否则 .content-section{display:none}
+    // 会把"加载中…"占位和插件错误提示一起藏住，用户只看到白屏。
+    el.className = 'content-section' + (state.id === _current ? ' active' : '');
     el.id = 'sec-' + state.id;
     el.setAttribute('aria-label', state.label);
     const loading = document.createElement('div');
@@ -124,6 +126,9 @@ function _renderPluginError(state, err) {
     box.className = 'plugin-error';
     box.textContent = '插件加载失败（' + state.id + '）：' + ((err && err.message) || err);
     el.appendChild(box);
+    // 错误可能来自失败后的重试挂载（此时 section 不是首次创建、未带 active），
+    // 显式同步一次激活态，保证错误提示可见。
+    _applyActive(state.id);
 }
 
 /**
@@ -198,6 +203,9 @@ async function _ensureActive(id) {
         }
         if (!hasData) {
             Promise.resolve(plugin.load()).catch(function (err) {
+                // 用户切走标签触发的 onLeave 会 abort 在途请求（AbortError）：
+                // 这是主动取消而非失败，不应刷警告误导排查。
+                if (err && err.name === 'AbortError') return;
                 console.warn('插件 ' + id + ' 数据加载失败:', err);
             });
         }
@@ -292,8 +300,12 @@ function _onHashChange() {
     const ids = _plugins.map(function (p) {
         return p.id;
     });
+    // 非插件 hash（文章标题锚点 #heading、脚注 #fn-*/#fnref-*）一律忽略：
+    // 这些是页内导航，不应触发标签页切换。旧版即此语义；若一律回退首项，
+    // 阅读博客时点标题"#"或脚注会被踢回仪表盘。
+    if (raw && !_states.has(raw)) return;
     // 浏览器返回到空 hash 时回退到默认标签页，避免"URL 是 /、界面却停在导航"的脱节。
-    const id = raw && _states.has(raw) ? raw : resolveInitialTab('', ids, ids[0]);
+    const id = raw ? raw : resolveInitialTab('', ids, ids[0]);
     if (!id || !_states.has(id)) return;
     if (id === _current) {
         // 状态已在该 tab，但地址栏可能仍是空 hash：补写一次，保持 URL 可复制

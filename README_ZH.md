@@ -51,7 +51,7 @@ cp example/Blog.conf $PREFIX/etc/nginx/conf.d/Blog.conf
 # 编辑：将所有 /path/to/Blog-termux 替换为实际路径
 
 # 4. 配置仪表盘定时采集（每 30 秒）
-# crontab 添加：
+# crontab 添加（两条合起来才是 30 秒一次：每分钟 0 秒 + 30 秒）：
 #   * * * * * bash ~/Blog-termux/cron.sh ~/Blog-termux/dashboard.json
 #   * * * * * sleep 30; bash ~/Blog-termux/cron.sh ~/Blog-termux/dashboard.json
 
@@ -143,6 +143,9 @@ dashboard.js (30s 轮询)         blog.js / gallery.js
 
 **核心设计**：`index.json` 优先 → nginx autoindex 降级。前端先 fetch 结构化 JSON（快速可靠），若索引未生成（404）则降级为 `DOMParser` 解析 autoindex HTML，实现零后端的文件发现。
 
+**模型探测是唯一访问外部服务的功能**：`config.json` → `proxyApi` 提供 CLIProxyAPI 的基地址与密钥，
+`models.js` 直接在浏览器中调用（该服务返回 `Access-Control-Allow-Origin: *`，无需反向代理）。
+
 ---
 
 ## 📁 目录结构
@@ -150,7 +153,7 @@ dashboard.js (30s 轮询)         blog.js / gallery.js
 ```
 Blog-termux/
 ├── index.html                  # 插件宿主挂载点（标签栏 / 区块容器 / 底部导航）
-├── config.json                 # 服务导航配置
+├── config.json                 # 服务导航 + CLIProxyAPI（proxyApi）配置
 ├── cron.sh                     # 系统指标采集脚本（零 root）
 ├── gen_index.sh                # 静态索引生成器
 ├── sw.js                       # Service Worker（离线缓存）
@@ -267,10 +270,10 @@ Blog-termux/
 | `gallery.js` | 图片画廊 | `utils.js`, `lightbox.js`, `constants.js` | 缩略图网格，懒加载，250ms 防抖搜索 |
 | `models.js` | 模型可用性检测（tab 插件） | `constants.js`, `models-core.js` | 仅按钮触发，行状态实时更新，250ms 防抖搜索 + 状态筛选，请求 ID 竞态防护 |
 | `models-core.js` | 探测逻辑（纯函数，无 DOM） | — | `parseModelsResponse` / `extractErrorMessage` / `formatDuration` / 有界并发 `probeAllModels`，fetcher 可注入 |
-| `md-viewer.js` | Markdown 渲染引擎 | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `katex-loader.js`, `constants.js` | 完整管道：脚注 → 数学 → marked → 清理 → 图片路径 → 锚点 → Mermaid → TikZ → KaTeX |
+| `md-viewer.js` | Markdown 渲染引擎 | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `katex-loader.js`, `constants.js`, `mermaid-renderer.js` | 完整管道：脚注 → 数学 → marked → 清理 → 图片路径 → 锚点 → Mermaid → TikZ → KaTeX |
 | `mermaid-renderer.js` | Mermaid 图表渲染 | `constants.js` | 懒加载 Mermaid → SVG，语法错误优雅降级 |
 | `tikz-renderer.js` | TikZ → SVG 渲染（入口） | `tikz/*`（16 个模块） | 零依赖客户端 TikZ 解析，支持节点、带箭头连线、圆、矩形、网格（对角端点、`step=N`、`\fill … grid`）、贝塞尔曲线、圆弧、函数曲线、`\foreach` 循环（含 `{a,b,...,z}` 中置省略号步长、遍历 `\coordinate` 名称的字符串循环变量）、`\pgfmathsetmacro`、颜色混合（`red!40!blue`）、KaTeX 数学节点、路径行内 `node[...]` 标签（`node[midway]` / `node[above right]` / `at (x,y)`）、**相对定位**（`below=of X` / `right=2.5cm of X` / `xshift` / `yshift`）、**样式定义**（`X/.style={…}`）、**节点锚点引用**（`at (X.south west)`）与 `$...$ 坐标运算`、最小尺寸（`minimum width/height`）。固定缩放：1 TikZ 单位 = 32px。逻辑已拆分到 `js/tikz/`，便于维护 |
-| `sw.js` | Service Worker | — | Cache-first（静态）、SWR（文章/图片）、Network-first（入口）、Network-only（实时） |
+| `sw.js` | Service Worker | — | Cache-first（静态）、SWR（文章 / 图片 / HTML 页面 / 字体）、Network-first（入口）、Network-only（实时，含 `/api/summary` — 预留分支，当前无前端调用方） |
 
 ### 核心模块详解
 
@@ -342,7 +345,7 @@ Hugo Book 风格三栏布局。`Promise.allSettled` 同时获取 Markdown + HTML
 | 7. 标题锚点 | 自动注入 `#` 链接，支持中文 slug |
 | 8. 图片绑定 | 委托点击 → 共享 `Lightbox` |
 | 9. 数学恢复 | 恢复占位符 + KaTeX 懒加载（检测到块级或行内 `$...$` 才加载） |
-| 10. 图表渲染 | 先 Mermaid 懒渲染，后 TikZ → SVG（零依赖客户端，支持节点、带箭头连线、圆、矩形、网格、贝塞尔、圆弧、函数曲线、`\foreach` 循环（含 `{a,b,...,z}` 步长与命名坐标字符串变量）、`\pgfmathsetmacro`、行内 `node[...]` 标签、数学节点、**相对定位 `below=of X` / `right of X` / `xshift` / `yshift`**、**样式 `X/.style`**、**锚点引用与 `$...$` 坐标运算**、**极坐标 `(a:r)` / `(a:b:r)`**、**`\path` 按 TikZ 语义不可见**、**样式对 `\draw` 路径同样生效**、**形状（circle/rectangle/grid）前的 `--` 线段不再被吞**）；整图 `[scale=]` 与 `node distance=` 生效，固定缩放 1 单位 = 32px |
+| 10. 图表渲染 | 先 Mermaid 懒渲染，后 TikZ → SVG（零依赖客户端，支持节点、带箭头连线、圆、矩形、网格、贝塞尔、圆弧、函数曲线、`\foreach` 循环（含 `{a,b,...,z}` 步长与命名坐标字符串变量）、`\pgfmathsetmacro`、行内 `node[...]` 标签、数学节点、**相对定位 `below=of X` / `right of X` / `xshift` / `yshift`**、**样式 `X/.style`**、**锚点引用与 `$...$` 坐标运算**、**极坐标 `(a:r)` / `(a:b:r)`**、**直角连线 `-|` / `|-`**、**`\path[draw/fill]` 按选项可见，无选项的 `\path` 不可见**、**三角函数按 TikZ 角度制（默认角度）**、**样式对 `\draw` 路径同样生效**、**形状（circle/rectangle/grid）前的 `--` 线段不再被吞**）；整图 `[scale=]` 与 `node distance=` 生效，固定缩放 1 单位 = 32px |
 
 #### navigation.js — 服务导航
 

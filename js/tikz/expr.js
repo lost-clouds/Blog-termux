@@ -11,10 +11,19 @@
 import { transformTikzPoint } from './context.js';
 
 // 白名单函数表：表达式仅允许出现这些函数（杜绝任意 JS 执行，见 audit H1）。
+// 三角函数与 pgfmath 一致：默认角度制，故参数先做 度→弧度 转换；
+// （Math.* 恒按弧度，直接挂上去会让 cos(60) 得到 -0.95 而不是 0.5）。
+const DEG2RAD = Math.PI / 180;
 const FUNCS = {
-    cos: Math.cos,
-    sin: Math.sin,
-    tan: Math.tan,
+    cos: function (x) {
+        return Math.cos(x * DEG2RAD);
+    },
+    sin: function (x) {
+        return Math.sin(x * DEG2RAD);
+    },
+    tan: function (x) {
+        return Math.tan(x * DEG2RAD);
+    },
     abs: Math.abs,
     sqrt: Math.sqrt,
     exp: Math.exp,
