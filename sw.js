@@ -8,11 +8,11 @@
      / /index.html /config.json → network-first（入口保证新鲜）
      其余静态资源            → cache-first
    ============================================================ */
-const CACHE = 'blog-60d8cb0a';
+const CACHE = 'blog-2e9a8e20';
 const SHELL = [
     '/',
     '/index.html',
-    '/css/style.css?v=60d8cb0a',
+    '/css/style.css?v=2e9a8e20',
     '/config.json',
     '/js/theme.js',
     '/js/utils.js',
@@ -46,7 +46,7 @@ const SHELL = [
     '/js/footnotes.js',
     '/js/constants.js',
     '/js/katex-loader.js',
-    '/js/main.js?v=60d8cb0a',
+    '/js/main.js?v=2e9a8e20',
     '/js/app.js',
     '/js/core/plugin-host.js',
     '/js/plugins/manifest.js',
@@ -55,9 +55,9 @@ const SHELL = [
     '/js/plugins/blog.js',
     '/js/plugins/gallery.js',
     '/js/plugins/models.js',
-    '/lib/marked.min.js?v=60d8cb0a',
-    '/lib/github-markdown.min.css?v=60d8cb0a',
-    '/lib/katex.min.css?v=60d8cb0a',
+    '/lib/marked.min.js?v=2e9a8e20',
+    '/lib/github-markdown.min.css?v=2e9a8e20',
+    '/lib/katex.min.css?v=2e9a8e20',
     // KaTeX JS 由 md-viewer 懒加载（LIBS.KATEX_JS 无 ?v=60d8cb0a），键须匹配运行时 URL
     '/lib/katex.min.js',
     '/lib/auto-render.min.js',
