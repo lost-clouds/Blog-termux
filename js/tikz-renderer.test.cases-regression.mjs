@@ -125,7 +125,7 @@ export async function runRegressionCases({ render, check }) {
 // 34. -| 直角连线：先水平后垂直，应产生 2 个 L 段，水平段 y 不变、垂直段 x 不变
 {
     const svg = await render('\\draw (0,0) -| (2,1);');
-    const m = /d="M([^"]+)"/.exec(svg);
+    const m = /d="(M[^"]+)"/.exec(svg);
     // M0 0 L64 0 L64 -32：水平段 y=0，垂直段 x=64
     check(
         '-| emits horizontal then vertical L',
@@ -136,7 +136,7 @@ export async function runRegressionCases({ render, check }) {
 // 35. |- 直角连线：先垂直后水平，垂直段 x 不变、水平段 y 不变
 {
     const svg = await render('\\draw (0,0) |- (2,1);');
-    const m = /d="M([^"]+)"/.exec(svg);
+    const m = /d="(M[^"]+)"/.exec(svg);
     // M0 0 L0 -32 L64 -32：垂直段 x=0，水平段 y=-32
     check(
         '|- emits vertical then horizontal L',
