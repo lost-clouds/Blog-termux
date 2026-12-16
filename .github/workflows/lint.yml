@@ -17,6 +17,8 @@ on:
       - '.eslintrc.json'
       - '.stylelintrc.json'
       - '.prettierrc'
+      - 'README.md'
+      - 'README_ZH.md'
   push:
     branches:
       - main
@@ -41,6 +43,56 @@ jobs:
             echo "::error::已跟踪的符号链接（mode 120000）禁止提交，请改用真实文件"
             exit 1
           fi
+      - name: Check README.md / README_ZH.md stay in sync
+        run: |
+          set -euo pipefail
+          # 中英文 README 必须章节一一对应：`^## ` 二级标题数量相同，代码围栏 ``` 数量相同且为偶数。
+          # 标题文案本身不比较（中英不同），只比较数量与顺序位置；正文内容不做逐行比对。
+          en=README.md
+          zh=README_ZH.md
+          for f in "$en" "$zh"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::缺少 $f"
+              exit 1
+            fi
+          done
+
+          h2_en=$(grep -c '^## ' "$en" || true)
+          h2_zh=$(grep -c '^## ' "$zh" || true)
+          fence_en=$(grep -c '^```' "$en" || true)
+          fence_zh=$(grep -c '^```' "$zh" || true)
+
+          echo "README.md     : ## 标题 ${h2_en} 个, 代码围栏 ${fence_en} 个"
+          echo "README_ZH.md  : ## 标题 ${h2_zh} 个, 代码围栏 ${fence_zh} 个"
+
+          fail=0
+          if [ "$h2_en" -ne "$h2_zh" ]; then
+            echo "::error::中英文 README 的 ## 二级标题数量不一致（$en=$h2_en, $zh=$h2_zh）"
+            fail=1
+          fi
+          for f in "$en" "$zh"; do
+            n=$(grep -c '^```' "$f" || true)
+            if [ $((n % 2)) -ne 0 ]; then
+              echo "::error::$f 的代码围栏数为奇数（$n），存在未闭合的代码块"
+              fail=1
+            fi
+          done
+          if [ "$fence_en" -ne "$fence_zh" ]; then
+            echo "::error::中英文 README 的代码块数量不一致（$en=$fence_en, $zh=$fence_zh）"
+            fail=1
+          fi
+
+          if [ "$fail" -ne 0 ]; then
+            echo "---- $en 的 ## 标题 ----"
+            grep '^## ' "$en" || true
+            echo "---- $zh 的 ## 标题 ----"
+            grep '^## ' "$zh" || true
+            echo "---- 两份 README 的标题差异（仅数量级对比，用于定位缺失章节）----"
+            diff <(grep '^## ' "$en") <(grep '^## ' "$zh") || true
+            echo "中英文 README 已漂移：请同步补齐缺失的 ## 章节与代码块后重试。"
+            exit 1
+          fi
+          echo "OK: 中英文 README 章节与代码块数量一致"
       - name: Install dependencies
         run: npm ci
       - name: Lint JS

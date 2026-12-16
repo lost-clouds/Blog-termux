@@ -7,14 +7,23 @@
      /Image/* /api/images/* → SWR
      / /index.html /config.json → network-first（入口保证新鲜）
      其余静态资源            → cache-first
+
+   Mermaid 为什么不在 SHELL 预缓存：
+      lib/mermaid.min.js 体积约 3.4MB，而绝大多数访客只看文字/图片文章，
+      从不打开带 mermaid 图的文章。放在 SHELL 里意味着「首访必下 3.4MB」，
+      用极少数的命中率换全体访客的首屏流量，不划算。
+      mermaid 只由 md-viewer/mermaid-renderer 懒加载：不在 SHELL 的静态资源
+      本就走下面的 cacheFirst()，首次真正用到时才回源并写入缓存，
+      之后同样命中缓存（按需 cache-first），离线场景也与原有行为一致。
    ============================================================ */
-const CACHE = 'blog-2e9a8e20';
+const CACHE = 'blog-f84184fa';
 const SHELL = [
     '/',
     '/index.html',
-    '/css/style.css?v=2e9a8e20',
+    '/css/style.css?v=f84184fa',
     '/config.json',
     '/js/theme.js',
+    '/js/theme-boot.js',
     '/js/utils.js',
     '/js/lightbox.js',
     '/js/dashboard.js',
@@ -46,7 +55,7 @@ const SHELL = [
     '/js/footnotes.js',
     '/js/constants.js',
     '/js/katex-loader.js',
-    '/js/main.js?v=2e9a8e20',
+    '/js/main.js?v=f84184fa',
     '/js/app.js',
     '/js/core/plugin-host.js',
     '/js/plugins/manifest.js',
@@ -55,13 +64,12 @@ const SHELL = [
     '/js/plugins/blog.js',
     '/js/plugins/gallery.js',
     '/js/plugins/models.js',
-    '/lib/marked.min.js?v=2e9a8e20',
-    '/lib/github-markdown.min.css?v=2e9a8e20',
-    '/lib/katex.min.css?v=2e9a8e20',
+    '/lib/marked.min.js?v=f84184fa',
+    '/lib/github-markdown.min.css?v=f84184fa',
+    '/lib/katex.min.css?v=f84184fa',
     // KaTeX JS 由 md-viewer 懒加载（LIBS.KATEX_JS 无 ?v=60d8cb0a），键须匹配运行时 URL
     '/lib/katex.min.js',
     '/lib/auto-render.min.js',
-    '/lib/mermaid.min.js',
     '/favicon.ico'
 ];
 

@@ -288,6 +288,23 @@ check('语言 class 保留', clean('<code class="language-tikz">x</code>').index
 check('td 对齐样式保留', clean('<td style="text-align:center">x</td>').indexOf('text-align: center') !== -1);
 check('其它样式移除', clean('<td style="background:url(x)">x</td>').indexOf('background') === -1);
 
+/* ---- 回归：协议相对 / 反斜杠 / 控制字符（开放跳转与 XSS 绕过）---- */
+
+const hrefProtoRel = clean('<a href="//evil.com">x</a>');
+check('协议相对 href 改为 #', hrefProtoRel === '<a href="#">x</a>', hrefProtoRel);
+const hrefBackslash = clean('<a href="/\\evil.com">x</a>');
+check('反斜杠 href 改为 #', hrefBackslash === '<a href="#">x</a>', hrefBackslash);
+// 真实制表符：浏览器解析 URL 前会剥掉控制字符，java\tscript: 等价 javascript:
+const hrefTab = clean('<a href="java\tscript:alert(1)">x</a>');
+check('控制字符 href 改为 #', hrefTab === '<a href="#">x</a>', hrefTab);
+check('https 外链 href 保留', clean('<a href="https://ok.example/a">x</a>') === '<a href="https://ok.example/a">x</a>');
+check('脚注锚点 href 保留', clean('<a href="#fn-1">x</a>') === '<a href="#fn-1">x</a>');
+check('站内绝对路径 href 保留', clean('<a href="/Markdown/x.md">x</a>') === '<a href="/Markdown/x.md">x</a>');
+const srcProtoRel = clean('<img src="//evil.com/a.png">');
+check('协议相对 img src 移除', srcProtoRel === '<img>', srcProtoRel);
+check('https 外链 img src 保留', clean('<img src="https://ok.example/a.png">') === '<img src="https://ok.example/a.png">');
+check('站内 API 图片 src 保留', clean('<img src="/api/images/posts/example.png">') === '<img src="/api/images/posts/example.png">');
+
 /* ---- 嵌套与大小写 ---- */
 
 check('大小写混用仍按白名单处理', clean('<ScRiPt>alert(1)</ScRiPt><P>x</P>').indexOf('alert') === -1);

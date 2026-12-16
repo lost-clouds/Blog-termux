@@ -29,10 +29,13 @@ const _imageBound = new WeakSet();
 
 /**
  * 提取 markdown 中的 $$ 数学块（暂时替换，防止被其他渲染破坏）。
- * 围栏代码块（```...```）整体先替换为哨兵，数学提取后原样还原，
- * 避免代码示例里的 $$ 被误提取成占位符（marked 会转义它，导致代码块显示占位字样）。
+ * 围栏代码块（```...``` 与 ~~~...~~~）、行内代码 `...` 与缩进代码块（4 空格 / 制表符）
+ * 整体先替换为哨兵，数学提取后原样还原，避免代码示例里的 $$ 被误提取成占位符
+ * （marked 会转义它，导致代码块显示占位字样）。
  * @param {string} text
- * @returns {{blocks: Array, text: string}}
+ * @returns {{blocks: Array, text: string, hasInlineMath: boolean}} 其中 hasInlineMath
+ *          在"数学已替换、代码仍是哨兵"的中间态计算：代码里的 $x$ 不会被当成行内公式，
+ *          供 _render 决定是否加载 KaTeX。
  */
 function _extractMathBlocks(text) {
     const blocks = [];
@@ -57,7 +60,10 @@ function _extractMathBlocks(text) {
     const codeSeg = Math.random().toString(36).slice(2, 12);
     const SENTINEL = (i) => '㊤CODE' + codeSeg + i + codeSeg + 'CODE㊤';
     const CODE_RE = new RegExp('㊤CODE' + codeSeg + '(\\d+)' + codeSeg + 'CODE㊤', 'g');
-    let protectedText = text.replace(/```[\s\S]*?```/g, function (match) {
+    // ``` 与 ~~~ 用同一条正则、靠反向引用要求开闭围栏字符相同：
+    // 若分成两次 replace，嵌套写法（如 ~~~ 里含 ```）会先生成内层哨兵，
+    // 外层再把它当普通文本吞掉，导致还原后残留字面哨兵。
+    let protectedText = text.replace(/(`{3,}|~{3,})[\s\S]*?\1/g, function (match) {
         const idx = fenced.length;
         fenced.push(match);
         return SENTINEL(idx);
@@ -68,6 +74,20 @@ function _extractMathBlocks(text) {
         fenced.push(match);
         return SENTINEL(idx);
     });
+    // 缩进代码块（每行以 4 个空格或 1 个制表符开头）同理保护。
+    // 前提：块前必须是空行或文本开头——这是常见 Markdown 实现的分界。
+    // 列表项续行（如 "- item\n    $$x$$"）前面没有空行，属于列表内容而不是代码块，
+    // 若放宽匹配会把真实公式误保护掉，所以这里坚持"前面是空行"这一前提。
+    // 块在遇到第一个非缩进行（含空行）时结束，整块（含末尾换行）存入 fenced 原样还原。
+    // 行尾兼容 \r\n：缩进块内容逐字保存，还原后与原文一致。
+    protectedText = protectedText.replace(
+        /(^|\r?\n[ \t]*\r?\n)((?:(?: {4}|\t)[^\n]*(?:\r?\n|$))+)/g,
+        function (match, lead, block) {
+            const idx = fenced.length;
+            fenced.push(block);
+            return lead + SENTINEL(idx);
+        }
+    );
 
     // Phase 1: $$...$$
     let result = protectedText.replace(/\$\$([\s\S]*?)\$\$/g, function (match, content) {
@@ -90,12 +110,23 @@ function _extractMathBlocks(text) {
         return '<span class="math-' + idx + '"></span>';
     });
 
-    // Phase 4: 还原围栏/行内代码
-    result = result.replace(CODE_RE, function (match, i) {
-        return fenced[parseInt(i, 10)];
-    });
+    // Phase 3.5: 行内公式探测必须在还原代码之前做：
+    // 此时代码仍是哨兵，代码示例里的 $x$ 不会误触发 KaTeX 加载（约 300KB）。
+    const hasInlineMath = _hasInlineMath(result);
 
-    return { text: result, blocks: blocks };
+    // Phase 4: 还原围栏/行内/缩进代码。
+    // 循环还原直到无哨兵：缩进代码块的内容可能包含先一步被保护的围栏/行内代码哨兵
+    // （例如缩进块里写着 `$$x$$`），replace 不会重扫替换结果，单次还原会残留字面哨兵。
+    // 哨兵索引严格递增、每项只可能包含更小索引，因此循环必然收敛。
+    let previous;
+    do {
+        previous = result;
+        result = result.replace(CODE_RE, function (match, i) {
+            return fenced[parseInt(i, 10)];
+        });
+    } while (result !== previous);
+
+    return { text: result, blocks: blocks, hasInlineMath: hasInlineMath };
 }
 
 /**
@@ -148,18 +179,26 @@ function _getHeadingText(heading) {
 
 /**
  * 从 src 中提取常规图片 URL。
+ * 查询串/哈希（`?...`、`#...`）原样保留、不做编码：它们是资源版本/片段标识，
+ * 一旦被 encodeURIComponent 编码（`?x=1` → `%3Fx%3D1`），带版本参数的图片就会 404。
+ * 只对路径段编码。
  * @param {string} src
  * @returns {string|boolean}
  */
 function _getImageUrl(src) {
     if (!src || /^(https?:|\/\/|data:|\/api\/)/i.test(src)) return src;
 
-    const cleanPath = src.replace(/^\.\/|^\/?Image\//i, '');
+    // 先在第一个 ? 或 # 处切出后缀（原样保留），只处理它前面的路径部分
+    const suffixAt = src.search(/[?#]/);
+    const pathPart = suffixAt === -1 ? src : src.slice(0, suffixAt);
+    const suffix = suffixAt === -1 ? '' : src.slice(suffixAt);
+
+    const cleanPath = pathPart.replace(/^\.\/|^\/?Image\//i, '');
     const segments = cleanPath.split('/').filter(Boolean);
     if (!segments.length || segments.indexOf('..') !== -1) return src;
 
     const filename = segments[segments.length - 1];
-    if (!/\.(png|jpg|jpeg|gif|svg|webp|bmp|ico)(\?.*)?$/i.test(filename)) return src;
+    if (!/\.(png|jpg|jpeg|gif|svg|webp|bmp|ico)$/i.test(filename)) return src;
 
     return (
         API.IMAGES_LIST +
@@ -167,7 +206,8 @@ function _getImageUrl(src) {
             .map(function (segment) {
                 return encodeURIComponent(segment);
             })
-            .join('/')
+            .join('/') +
+        suffix
     );
 }
 
@@ -223,6 +263,10 @@ function _hasInlineMath(text) {
     let m;
     while ((m = re.exec(text))) {
         const body = m[2];
+        // 货币区间（如 "costs $5-$10" 里被 $ 夹出的 "5-"、"10–"）：
+        // 形如「数字 + 可选小数点 + 可选空白 + 连字符 + 可选空白」且以连字符收尾，
+        // 是价格区间的悬空连字符，不是公式；先排除，避免 "-" 被当作数学符号。
+        if (/^\d+(?:\.\d+)?\s*[-–—]\s*$/.test(body)) continue;
         // 判定为公式：无空格（如 x、\\alpha）或含数学符号（+ - * / ^ _ = { } < >）。
         // "5 and " 有空格且无符号 → 视为货币文本，不算公式。
         if (!/\s/.test(body) || /[\\^_{}=<>+\-*/]/.test(body)) return true;
@@ -375,7 +419,9 @@ async function _render(rawMarkdown, target) {
     }
 
     const processed = processFootnotes(rawMarkdown);
-    const { text: protectedText, blocks: mathBlocks } = _extractMathBlocks(processed);
+    // hasInlineMath 来自"数学已替换、代码仍是哨兵"的中间态：
+    // 代码示例里的 $x$ 不会误触发 KaTeX 加载（约 300KB）
+    const { text: protectedText, blocks: mathBlocks, hasInlineMath } = _extractMathBlocks(processed);
     const html = marked.parse(protectedText);
 
     target.innerHTML = sanitizeHtml(html);
@@ -410,9 +456,10 @@ async function _render(rawMarkdown, target) {
     }
 
     // KaTeX 数学公式渲染（懒加载，检测到公式才加载库并渲染，避免无公式时全 DOM 扫描）
-    // 门控条件：块级公式（mathBlocks）或行内 $...$ 公式（_extractMathBlocks 只提取块级，
-    // 若文章仅含行内公式则 mathBlocks 为空，需单独探测，否则 KaTeX 永不被加载、$...$ 原样显示）
-    if (mathBlocks.length > 0 || _hasInlineMath(protectedText)) {
+    // 门控条件：块级公式（mathBlocks）或行内 $...$ 公式。行内探测在提取阶段完成
+    // （此时代码仍是哨兵），不能拿还原后的 protectedText 再探测，否则代码示例里的 $x$
+    // 会让无公式文章也加载 KaTeX。
+    if (mathBlocks.length > 0 || hasInlineMath) {
         const katexOk = await ensureKatex();
         if (!katexOk) console.warn('KaTeX 加载失败，公式降级为纯文本');
         _renderKatex(target);
@@ -427,4 +474,14 @@ const MarkdownRenderer = {
     bindTocLinks: _bindTocLinks,
 };
 
-export { MarkdownRenderer };
+/**
+ * 具名导出供 Node 单测使用；渲染入口仍是 MarkdownRenderer。
+ * 这三个函数都是纯字符串函数（不读写 DOM / 全局状态），导出别名只是让测试
+ * 能直接验证渲染管线的数学提取、行内公式探测与图片路径解析，不改变任何运行时行为。
+ */
+export {
+    MarkdownRenderer,
+    _extractMathBlocks as extractMathBlocks,
+    _hasInlineMath as hasInlineMath,
+    _getImageUrl as resolveImageUrl,
+};

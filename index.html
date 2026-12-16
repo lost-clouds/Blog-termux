@@ -8,15 +8,21 @@
     <title>控制台</title>
     <link rel="icon" href="favicon.ico">
 
+    <!-- 防 FOUC 的主题引导脚本：必须在任何样式表之前同步执行，
+         先把 data-theme 写到 <html> 上，深色用户首屏才不会先闪一帧白色。
+         启用 CSP（script-src 'self'）后不能再用内联脚本，所以独立为外部文件，
+         不能加 defer/async（否则会晚于样式表生效）。 -->
+    <script src="js/theme-boot.js"></script>
+
     <!-- ============================================================
          样式：按层级加载
          1. katex.min.css    —— KaTeX 数学公式样式（本地）
          2. github-markdown.min.css —— GitHub 风格 Markdown 样式（本地）
          3. style.css        —— 全站统一响应式样式
          ============================================================ -->
-    <link rel="stylesheet" href="lib/katex.min.css?v=2e9a8e20">
-    <link rel="stylesheet" href="lib/github-markdown.min.css?v=2e9a8e20">
-    <link rel="stylesheet" href="css/style.css?v=2e9a8e20">
+    <link rel="stylesheet" href="lib/katex.min.css?v=f84184fa">
+    <link rel="stylesheet" href="lib/github-markdown.min.css?v=f84184fa">
+    <link rel="stylesheet" href="css/style.css?v=f84184fa">
 </head>
 <body>
 
@@ -63,8 +69,8 @@
          脚本加载区（依赖顺序）
          marked 必须是全局 <script>；其余业务代码全部由 app.js 动态 import。
          ============================================================ -->
-    <script src="lib/marked.min.js?v=2e9a8e20"></script>
-    <script type="module" src="js/main.js?v=2e9a8e20"></script>
+    <script src="lib/marked.min.js?v=f84184fa"></script>
+    <script type="module" src="js/main.js?v=f84184fa"></script>
 
 </body>
 </html>

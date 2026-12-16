@@ -3,7 +3,14 @@
  * 深色模式 CSS 变量覆盖：背景、文本、玻璃态、阴影。
  * 依赖变量：variables.css（覆盖同名变量）
  */
-body.dark {
+/**
+ * 注意：变量块同时挂在 body.dark 与 html[data-theme="dark"] 上。
+ * js/theme-boot.js 在 <head> 阶段（body 尚未解析）就把 data-theme 写到 <html>，
+ * 此时只有 html 选择器能命中，--bg-primary 等变量立刻覆盖，body 一出生就是深色，
+ * 避免首屏先白一帧再变深（FOUC）。body.dark 保留给 theme.js 运行时切换。
+ */
+body.dark,
+html[data-theme="dark"] {
     --bg-primary: #0d0d0f;
     --bg-secondary: #1c1c1e;
     --text-primary: #f5f5f7;

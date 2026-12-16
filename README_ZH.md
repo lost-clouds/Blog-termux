@@ -49,6 +49,8 @@ curl -sSLO https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js
 # 3. 配置 Nginx
 cp example/Blog.conf $PREFIX/etc/nginx/conf.d/Blog.conf
 # 编辑：将所有 /path/to/Blog-termux 替换为实际路径
+# 并把 CSP 的 connect-src 占位地址替换为自己 CLIProxyAPI 的实际源
+# （见下文「部署教程」第 7 节「安全说明」）
 
 # 4. 配置仪表盘定时采集（每 30 秒）
 # crontab 添加（两条合起来才是 30 秒一次：每分钟 0 秒 + 30 秒）：
@@ -92,6 +94,7 @@ index.html (SPA 唯一入口)
 
 ```
 index.html
+  ├─ theme-boot.js（<head> 同步执行，主题防 FOUC 引导；不 import 任何模块）
   └─ marked.min.js（全局）+ main.js
         └─ app.js — 插件宿主（标签栏、hash 路由、生命周期、SW）
               ├─ theme.js / lightbox.js            常驻加载
@@ -99,14 +102,15 @@ index.html
               └─ plugins/manifest.js               有序功能清单
                     ├─ ./dashboard.js → dashboard.js (constants.js)
                     ├─ ./nav.js       → navigation.js (utils.js, constants.js)
-                    ├─ ./blog.js      → blog.js → md-viewer.js → sanitizer / footnotes
+                    ├─ ./blog.js      → blog.js → md-viewer.js → sanitizer / footnotes / katex-loader
+                    │                            （+ utils / lightbox / constants）
                     │                            → mermaid-renderer.js（懒加载 mermaid 库）
                     │                            → tikz-renderer.js   （懒加载；仅含 tikz 块时）
                     ├─ ./gallery.js   → gallery.js (utils.js, lightbox.js)
                     └─ ./models.js    → models.js (models-core.js — 纯逻辑)
 ```
 
-所有业务 JS 使用 **ES Modules**（`import`/`export` 显式声明依赖）。`main.js` 仅一行 `import './app.js'`。唯一保留的常规 `<script>` 是 `lib/marked.min.js`。
+所有业务 JS 使用 **ES Modules**（`import`/`export` 显式声明依赖）。`main.js` 仅一行 `import './app.js'`。仅有的两个常规 `<script>` 是 `lib/marked.min.js`（全局 Markdown 解析器）与 `js/theme-boot.js`（`<head>` 中同步执行的主题引导脚本，防止 CSS 加载前闪白/闪暗；不 import 任何模块，不是 ES Module）。
 
 每个插件模块**首次进入其标签页时才 import**（`import('./plugins/' + file)`）；从未访问的插件不会被请求、解析或执行。新增功能 = 在 `js/plugins/` 加一个文件 + 清单加一条。
 
@@ -119,7 +123,7 @@ index.html
 | 共享渲染器 | `md-viewer.js`、`tikz/*`、`mermaid-renderer.js` | ❌ | 供博客插件复用；TikZ 引擎还被进一步按文章内容懒加载 |
 | 纯逻辑 | `models-core.js`、`core/plugin-host.js` | ❌ | 无 DOM、可单测；由插件包裹 |
 
-清单刻意保持**静态**（不做远程安装）：站点是离线优先的，Service Worker 会预缓存每个插件模块，因此清单必须在构建期确定。
+清单刻意保持**静态**（不做远程安装）：站点是离线优先的，Service Worker 会预缓存每个插件模块与整个 TikZ 引擎，因此清单必须在构建期确定。唯一例外是 3.4MB 的 Mermaid 库——它改为首次使用时按需缓存（见下文模块表的 `sw.js` 行）。
 
 ### 数据流
 
@@ -174,6 +178,7 @@ Blog-termux/
 │
 ├── js/                         # ES Modules（入口 + 业务 + tikz/ 子模块）
 │   ├── main.js                 #   入口（import './app.js'）
+│   ├── theme-boot.js           #   主题防 FOUC 引导（<head> 同步执行，经典脚本非 ES Module）
 │   ├── app.js                  #   插件宿主（引导、标签栏、hash 路由、生命周期、SW）
 │   ├── core/plugin-host.js     #   清单校验 + 路由纯逻辑（Node 可测）
 │   ├── plugins/                #   一标签页一插件
@@ -199,7 +204,8 @@ Blog-termux/
 │   ├── mermaid-renderer.js      #   Mermaid 图表渲染
 │   ├── md-viewer.js            #   Markdown 渲染引擎
 │   ├── tikz-renderer.js         #   TikZ → SVG 入口（转发到 js/tikz/*）
-│   ├── *.test.mjs              #   Node 测试（插件宿主+契约、app 冒烟、sanitizer、模型、tikz）
+│   ├── *.test.mjs              #   Node 测试（插件宿主+契约、app 冒烟、sanitizer、模型、tikz、
+│   │                           #   md-viewer 纯逻辑、utils、footnotes）
 │   └── tikz/                   #   TikZ → SVG 引擎（16 个模块）
 │       ├── render.js           #    编排入口：prepareTikzBlocks / renderTikz
 │       ├── script.js           #    预处理、语句切分、foreach/宏展开
@@ -226,7 +232,7 @@ Blog-termux/
 │   ├── marked.min.js
 │   ├── katex.min.js + .css
 │   ├── auto-render.min.js
-│   ├── mermaid.min.js
+│   ├── mermaid.min.js          # 3.4MB —— 首次使用时才缓存，SW 不再预缓存
 │   └── github-markdown.min.css
 │
 ├── example/
@@ -236,12 +242,12 @@ Blog-termux/
 │
 ├── resume/                     # 独立简历子站点（自含入口）
 │   ├── index.html
-│   ├── config.json
+│   ├── config.json             # 占位内容，使用前请自行填写
 │   ├── css/resume.css
 │   └── js/resume.js
 │
 └── .github/workflows/
-    ├── lint.yml                # PR/push 门禁：JS/CSS/Shell + Node 测试
+    ├── lint.yml                # PR/push 门禁：README 同步校验 + JS/CSS/Shell + Node 测试
     └── release.yml             # tag 发布：lint + 测试 + 构建 + 打包 + Release
 ```
 
@@ -254,6 +260,7 @@ Blog-termux/
 | 模块 | 职责 | 依赖 | 关键实现 |
 |------|------|------|----------|
 | `app.js` | 插件宿主：标签栏/区块、路由、生命周期、SW | `core/plugin-host.js`、`plugins/manifest.js`、`theme.js`、`lightbox.js` | 按清单生成标签栏，**首次进入才 import** 对应插件，丢弃晚归的激活，渲染加载/错误态 |
+| `theme-boot.js` | 主题防 FOUC 引导 | — | 经典脚本（非 ES Module），在 `<head>` 中同步执行：读取 `localStorage` / `prefers-color-scheme` 并在首帧前设好主题，避免先亮后暗的闪烁 |
 | `core/plugin-host.js` | 清单与路由纯逻辑 | — | `normalizeManifest`（校验 id/file、冻结）、`resolveInitialTab`、`stepTab`；有 Node 单测 |
 | `plugins/manifest.js` | 有序插件清单 | — | 增删一条即装载/卸载整个标签页 |
 | `plugins/*.js` | 一标签页一文件 | 该标签页的业务模块 | `id` + `template()` + 可选 `init/onEnter/onLeave/hasData/load`；标签页标记的唯一来源 |
@@ -273,7 +280,10 @@ Blog-termux/
 | `md-viewer.js` | Markdown 渲染引擎 | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `katex-loader.js`, `constants.js`, `mermaid-renderer.js` | 完整管道：脚注 → 数学 → marked → 清理 → 图片路径 → 锚点 → Mermaid → TikZ → KaTeX |
 | `mermaid-renderer.js` | Mermaid 图表渲染 | `constants.js` | 懒加载 Mermaid → SVG，语法错误优雅降级 |
 | `tikz-renderer.js` | TikZ → SVG 渲染（入口） | `tikz/*`（16 个模块） | 零依赖客户端 TikZ 解析，支持节点、带箭头连线、圆、矩形、网格（对角端点、`step=N`、`\fill … grid`）、贝塞尔曲线、圆弧、函数曲线、`\foreach` 循环（含 `{a,b,...,z}` 中置省略号步长、遍历 `\coordinate` 名称的字符串循环变量）、`\pgfmathsetmacro`、颜色混合（`red!40!blue`）、KaTeX 数学节点、路径行内 `node[...]` 标签（`node[midway]` / `node[above right]` / `at (x,y)`）、**相对定位**（`below=of X` / `right=2.5cm of X` / `xshift` / `yshift`）、**样式定义**（`X/.style={…}`）、**节点锚点引用**（`at (X.south west)`）与 `$...$ 坐标运算`、最小尺寸（`minimum width/height`）。固定缩放：1 TikZ 单位 = 32px。逻辑已拆分到 `js/tikz/`，便于维护 |
-| `sw.js` | Service Worker | — | Cache-first（静态）、SWR（文章 / 图片 / HTML 页面 / 字体）、Network-first（入口）、Network-only（实时，含 `/api/summary` — 预留分支，当前无前端调用方） |
+| `sw.js` | Service Worker | — | Cache-first（静态）、SWR（文章 / 图片 / HTML 页面 / 字体）、Network-first（入口）、Network-only（实时，含 `/api/summary` — 预留分支，当前无前端调用方）。安装时预缓存 App Shell（`/`、`index.html`、`config.json`、`css/`、`js/` 全部含插件与 `tikz/`、`lib/` 中除 Mermaid 外的资源、favicon）；`/lib/mermaid.min.js` **不**预缓存，首次使用时由 cache-first 回源缓存 |
+| `md-viewer.test.mjs` | md-viewer 纯逻辑测试套件（`node`） | `md-viewer.js` | 数学块提取（`$$` / `\[` / `\(` 三种定界符）、代码围栏保护、行内公式探测（`$5 and $10` 货币误判防护）、图片路径解析 |
+| `utils.test.mjs` | utils 测试套件（`node`） | `utils.js` | `escapeHtml`、`slugify`、`getSafeUrl` 白名单、`fetchIndexOrAutoindex` 双源（index.json → autoindex 降级 → `HTTP 404`） |
+| `footnotes.test.mjs` | footnotes 测试套件（`node`） | `footnotes.js` | `[^id]` 定义 → 编号返回链接、编号顺序、代码围栏保护、无定义时原样保留 |
 
 ### 核心模块详解
 
@@ -317,6 +327,16 @@ Blog-termux/
 ```
 
 > `cpu.clusters` 为可选字段（无 cpufreq/lscpu 时不出现）。集群名优先从 `lscpu` Model name 获取，其次 `/proc/cpuinfo` CPU part → ARM Cortex/X 映射。
+
+**采集开销。** `cron.sh` 原先单次约 7.9 秒（相当于手机上约 26% 的时间在采集），现优化为约
+1.2 秒：设备型号/品牌、Android/内核版本、CPU 型号与 `lscpu` 集群名映射缓存到
+`${TMPDIR:-/tmp}/.cron_static_cache`（TTL 3600 秒，过期才重算）；公网 IPv6 单独缓存
+（TTL 300 秒，`curl` 不存在或失败时字段仍为 `"-"` 且不写缓存）；电池与 IPv6 改后台并行采集；
+CPU 集群聚合、服务扫描与 JSON 字段清洗不再逐项 fork。输出 JSON 字段名与结构完全不变，动态指标
+（CPU/内存/磁盘/电池/运行时长/服务）仍每轮刷新；缓存以「临时文件 + 原子 mv」更新，cron
+并发安全。剩余的耗时主要来自 `termux-battery-status` 外部调用（本机实测 0.5~2.9 秒波动），
+因此把两条 crontab 合成一条每分钟执行（60 秒粒度）是合理的省电选择，代价是仪表盘刷新延迟从
+≤30 秒变为 ≤60 秒。
 
 #### blog.js — 博客阅读器
 
@@ -463,6 +483,10 @@ nginx -t && nginx -s reload
 | `baseUrl` | CLIProxyAPI 根地址（以 `/v1` 结尾），也可写同源路径如 `/proxy-api/v1` |
 | `apiKey` | 以 `Authorization: Bearer` 请求头传递（CLIProxyAPI 的 CORS 预检已允许该头，密钥不再进入 URL/访问日志） |
 
+> ⚠️ **`proxyApi.apiKey` 是明文，且随静态文件一起公开。** 任何能打开站点的人都能读到
+> `config.json`（浏览器开发者工具，或 `curl http://host/config.json`）并取走密钥。
+> 两条可行的缓解方式见下文[「安全说明」](#7-安全说明)。
+
 **跨设备访问已自动处理。** 从其他设备打开页面时（例如 `http://otserver.local:7443`），浏览器会把
 配置里的 `127.0.0.1` 解析成**用户自己那台设备**并报 `NetworkError`。因此页面会把回环地址
 （`127.0.0.1` / `localhost` / `::1`）自动改写为页面所在的 host，端口与路径保持不变，工具栏会显示
@@ -479,6 +503,53 @@ nginx -t && nginx -s reload
 | 图片 | `Image/` | `index.json` → autoindex 降级 |
 
 > `gen_index.sh` 自动跳过 `thumbnails/` 和 `archive/` 目录。运行 `bash gen_index.sh ~/Blog-termux` 生成静态索引，可选加入 cron：`*/5 * * * * bash ~/Blog-termux/gen_index.sh ~/Blog-termux`
+
+### 7. 安全说明
+
+自带的 `example/Blog.conf` 已启用 Content-Security-Policy 与 gzip。对外暴露站点前请先读这一节。
+
+**CSP（`connect-src`）——部署时必须改。** server 块下发的策略是：
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: https: http:; font-src 'self' data:;
+connect-src 'self' http://127.0.0.1:8317; object-src 'none';
+base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+```
+
+其中 `http://127.0.0.1:8317` 是**占位地址**，必须替换成自己 CLIProxyAPI 的实际源（即
+`proxyApi.baseUrl` 的协议 + 主机 + 端口；若用同源路径如 `/proxy-api/v1` 则无需额外配置）。
+忘了改的话，浏览器会拦截所有探测请求，「模型」标签页直接失败并报 CSP 违规。
+`style-src 'unsafe-inline'` 必须保留：KaTeX、Mermaid 与 TikZ 引擎都会写入行内 `style`，
+去掉后公式与图表会全部丢失样式。如果给某个 location 单独加了 `add_header`，必须在该
+location 里重复完整的整套安全头——nginx 不会从 server 层继承。
+
+`img-src` 允许 `https: http:` 是刻意的：HTML 清理器的白名单本来就放行 http(s) 外链图片，
+若 CSP 只允许站内，就会出现「文章图片过了清理器却被浏览器拦下」的两层策略不一致。
+若要禁止外链图片（减少追踪像素），删掉 `img-src` 里的 `https: http:` 即可。
+
+**gzip 已开启。** 已配置 `gzip on` 与覆盖 JS/CSS/JSON/SVG 的 `gzip_types`，3.4MB 的 Mermaid
+库压缩后体积大幅下降。如果 `nginx -t` 报 `unknown directive: gzip`，说明你的 nginx 未编译
+`ngx_http_gzip_module`，请重装带该模块的包，而不是删掉这段配置。
+
+**`proxyApi.apiKey` 是公开的。** `config.json` 是静态文件，密钥对任何能访问站点的人可见
+（只是不进 URL 和访问日志，并没有从客户端隐藏）。两条可行方案：
+
+1. **只在可信网络内使用。** 站点仅在内网 / VPN 提供，或在前置一层访问控制（nginx
+   `auth_basic`、IP 白名单、反向代理登录页）；把该密钥视为低权限凭据。
+2. **由反向代理注入密钥。** 从 `config.json` 中删掉 `apiKey`，让反向代理对 `/proxy-api/`
+   请求补上 `Authorization: Bearer <密钥>` 再转发给 CLIProxyAPI；密钥因此完全不下发到浏览器。
+
+**Mermaid 改为按需缓存。** `/lib/mermaid.min.js`（3.4MB）不再首访预缓存；Service Worker 在
+文章里真正出现 Mermaid 图表时才回源并缓存（之后走 cache-first）。已渲染页面的离线阅读不受影响。
+
+**`resume/` 是独立子站。** `resume/index.html` 自带一套 CSS/JS/配置，`resume/config.json`
+目前是**占位内容**（姓名、职位、简介、社交链接、项目、联系方式）。使用前请自行填写，或直接
+不发布。它由可选的 `example/resume.conf` 站点块提供，不进入主站 SPA 的 Service Worker 缓存。
+
+**已知限制：Mermaid + CSP。** Mermaid 打包产物内含一条 `(0,eval)` 表达式求值路径；文章里用到
+依赖它的高级指令（例如 `%%{init}%%`）时，浏览器会报 CSP 违规。往 `script-src` 加
+`'unsafe-eval'` 可以让它工作，但会明显削弱策略——优先改写图表语法。
 
 ---
 
@@ -547,7 +618,9 @@ ps aux | grep crond                     # cron 是否运行？
 npm install     # 安装开发依赖
 npm run lint    # JS/CSS/Shell 代码检查（eslint js/ sw.js --ext .js,.mjs）
 npm run format  # 自动格式化
-npm test        # 插件宿主 + 插件契约 + app 冒烟 + sanitizer + 模型 + tikz
+npm test        # 11 个 Node 套件：插件宿主 + 插件契约 + app 冒烟 + sanitizer + 模型 + tikz
+                #                  + md-viewer + utils + footnotes
+                # （测试本身是纯 Node 脚本；只有 lint/format 需要 npm install）
 bash build.sh   # 重建 CSS 并回写 SW 缓存版本（发布前必跑）
 ```
 
@@ -563,7 +636,7 @@ bash build.sh   # 重建 CSS 并回写 SW 缓存版本（发布前必跑）
 
 | Workflow | 触发条件 | 检查内容 |
 |----------|----------|----------|
-| `lint.yml` | PR / push main | ESLint + Stylelint + ShellCheck **+ `npm test`** |
+| `lint.yml` | PR / push main | 符号链接校验 + README.md/README_ZH.md 同步校验（二级标题 + 代码围栏）+ ESLint + Stylelint + ShellCheck **+ `npm test`** |
 | `release.yml` | tag 推送 | lint + 测试通过后构建打包发布 |
 
 ---
@@ -575,7 +648,7 @@ bash build.sh   # 重建 CSS 并回写 SW 缓存版本（发布前必跑）
 | 🔌 零后端 | nginx autoindex + `DOMParser` 降级解析 |
 | 📦 零外部依赖 | 所有库本地化在 `lib/`，一次下载完全离线 |
 | 🔒 无 root | `cron.sh` 使用 `/proc/stat` / `free` / `df` / `ps` / `getprop` |
-| 🛡️ 安全 | HTML 标签/属性白名单（未知标签解包、危险标签删子树）+ URL 白名单 + `escapeHtml` 转义 |
+| 🛡️ 安全 | HTML 标签/属性白名单（未知标签解包、危险标签删子树）+ URL 白名单 + `escapeHtml` 转义；nginx 侧 CSP + gzip，并在文档中给出反向代理注入 API 密钥的方案 |
 | 📡 离线 | Service Worker 四策略：cache-first、SWR、network-first、network-only |
 | 🌙 主题 | CSS 自定义属性 + `body.dark` 切换，系统偏好自动检测 |
 | 📱 响应式 | 4 断点（1199px / 1023px / 639px / 400px），顶部标签 → 底部导航 |

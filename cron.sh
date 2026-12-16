@@ -6,6 +6,20 @@
 # 用法：cron.sh [输出路径，默认 ./dashboard.json]
 # 依赖：lscpu / cpufreq sysfs / /proc/stat / top / free / uptime / getprop / ps（无需 root）
 # 由 cron 每 30 秒调用一次
+#
+# 性能（本次优化，目标单次 < 2s）：
+#   原实现单次约 7.9s，热点是「逐项 fork」：CPU 集群聚合每核/每集群各起 awk+sed+grep、
+#   服务扫描逐行 echo|grep、25 个字段逐个 echo|xargs|sed 清洗、getprop 每次 4 次、
+#   lscpu 全量解析、电池与 curl 串行。现改为：
+#     1) 静态信息缓存：设备型号/品牌/Android/内核/CPU 型号 + lscpu 集群名映射
+#        写入 ${TMPDIR:-/tmp}/.cron_static_cache，TTL 3600s，过期才重新采集；
+#        每轮只保留一次 lscpu -e 取动态频率。
+#     2) 公网 IPv6 单独缓存：TTL 300s；curl 缺失/失败/空结果不写缓存，字段仍为 "-"。
+#     3) 电池（termux-api 通常数百 ms~2s）与 IPv6 后台并行采集，与其他指标重叠。
+#     4) CPU 集群聚合、服务扫描、JSON 字段清洗改为单进程 awk 或 bash 内建，
+#        不再逐核/逐字段 fork。
+#   动态指标（CPU 使用率/内存/磁盘/电池/运行时长/服务列表）仍然每轮刷新。
+#   缓存文件均先写本次运行独有临时文件再 mv 原子替换，cron 并发时互不污染。
 set -uo pipefail
 
 # 数字/日期固定用 C locale，避免非英文环境下 awk/printf/free/df/top 输出本地化
@@ -22,11 +36,36 @@ FREE_OUT=""
 # （audit C4/C5）。
 RUN_TMP="${TMPDIR:-/tmp}/cron.$$"
 OUT_TMP="${OUTPUT}.tmp.$$"
+BAT_PID=""
+IPV6_PID=""
 cleanup() {
+    # 后台采集任务（电池/IPv6）在异常退出时一并回收，避免残留进程
+    [ -n "${BAT_PID:-}" ] && kill "$BAT_PID" 2>/dev/null
+    [ -n "${IPV6_PID:-}" ] && kill "$IPV6_PID" 2>/dev/null
     rm -rf "$RUN_TMP" "$OUT_TMP" 2>/dev/null || true
 }
 trap cleanup EXIT
 mkdir -p "$RUN_TMP"
+
+# ============================================================
+# 缓存文件位置与 TTL
+#   STATIC_CACHE：几乎不变的信息（设备/系统/CPU 型号/lscpu 集群名映射）
+#   IPV6_CACHE  ：公网 IPv6（外网查询，失败频繁，单独长 TTL）
+# ============================================================
+CACHE_DIR="${TMPDIR:-/tmp}"
+STATIC_CACHE="${CACHE_DIR}/.cron_static_cache"
+IPV6_CACHE="${CACHE_DIR}/.cron_ipv6_cache"
+STATIC_TTL="${CRON_STATIC_TTL:-3600}"
+IPV6_TTL="${CRON_IPV6_TTL:-300}"
+NOW_EPOCH=$(date +%s 2>/dev/null || echo 0)
+
+# 静态字段（缓存命中时由 load_static_cache 填充，否则由 compute_static 填充）
+DEV_FULL=""
+ANDROID_VER=""
+KERNEL_VER=""
+CPU_CORES=""
+CPU_MODEL=""
+LSCPU_MAP=""
 
 # ============================================================
 # 辅助函数
@@ -63,6 +102,219 @@ map_cpu_part() {
     esac
 }
 
+# ============================================================
+# 静态信息缓存：读取 / 采集 / 写回
+# ============================================================
+
+# 读取静态缓存。命中（未过期且文件完整）返回 0 并填充全局静态变量，否则返回 1。
+# 缓存格式（每行 KEY=VALUE，集群名映射每行一条 M=<kHz>=<名称>）：
+#   TS / DEV_FULL / ANDROID_VER / KERNEL_VER / CPU_CORES / CPU_MODEL / M=...
+load_static_cache() {
+    local first line k v
+    [ -r "$STATIC_CACHE" ] || return 1
+    IFS= read -r first < "$STATIC_CACHE" || return 1
+    case "$first" in
+        TS=) return 1 ;;
+        TS=*[!0-9]*) return 1 ;;
+        TS=*) ;;
+        *) return 1 ;;
+    esac
+    [ $(( NOW_EPOCH - ${first#TS=} )) -lt "$STATIC_TTL" ] 2>/dev/null || return 1
+
+    DEV_FULL=""
+    ANDROID_VER=""
+    KERNEL_VER=""
+    CPU_CORES=""
+    CPU_MODEL=""
+    LSCPU_MAP=""
+    while IFS='=' read -r k v; do
+        case "$k" in
+            TS) ;;
+            DEV_FULL) DEV_FULL="$v" ;;
+            ANDROID_VER) ANDROID_VER="$v" ;;
+            KERNEL_VER) KERNEL_VER="$v" ;;
+            CPU_CORES) CPU_CORES="$v" ;;
+            CPU_MODEL) CPU_MODEL="$v" ;;
+            M) LSCPU_MAP="${LSCPU_MAP}${v}"$'\n' ;;
+        esac
+    done < "$STATIC_CACHE"
+    return 0
+}
+
+# 采集静态信息（仅缓存未命中时调用）。原实现每次运行都重复执行这段 getprop/lscpu。
+compute_static() {
+    local model brand line mhz khz model_name
+
+    model=$(getprop ro.product.model 2>/dev/null) || model=""
+    [ -z "$model" ] && model="Unknown"
+    brand=$(getprop ro.product.brand 2>/dev/null) || brand=""
+    ANDROID_VER=$(getprop ro.build.version.release 2>/dev/null) || ANDROID_VER=""
+    [ -z "$ANDROID_VER" ] && ANDROID_VER="?"
+    KERNEL_VER=$(uname -r 2>/dev/null) || KERNEL_VER=""
+    [ -z "$KERNEL_VER" ] && KERNEL_VER="?"
+    CPU_CORES=$(nproc 2>/dev/null) || CPU_CORES=""
+    [ -z "$CPU_CORES" ] && CPU_CORES="?"
+    CPU_MODEL=$(getprop ro.board.platform 2>/dev/null) || CPU_MODEL=""
+    if [ -z "$CPU_MODEL" ]; then
+        CPU_MODEL=$(getprop ro.product.cpu.abi 2>/dev/null) || CPU_MODEL=""
+        [ -z "$CPU_MODEL" ] && CPU_MODEL="ARM"
+    fi
+
+    if [ -n "$brand" ] && [ "$brand" != "Unknown" ]; then
+        DEV_FULL="${brand} ${model}"
+    else
+        DEV_FULL="$model"
+    fi
+
+    # lscpu 按 cluster 分组输出「Model name:」+「CPU max MHz:」配对；
+    # 这里只解析一次并缓存成 kHz→名称 映射，后续每轮 CPU 采集不再调用 lscpu 全量输出。
+    LSCPU_MAP=""
+    if command -v lscpu &>/dev/null; then
+        model_name=""
+        while IFS= read -r line; do
+            case "$line" in
+                "Model name:"*)
+                    model_name="${line#Model name:}"
+                    model_name="${model_name#"${model_name%%[![:space:]]*}"}"
+                    model_name="${model_name%"${model_name##*[![:space:]]}"}"
+                    ;;
+                "CPU max MHz:"*)
+                    mhz="${line#CPU max MHz:}"
+                    mhz="${mhz//[[:space:]]/}"
+                    if [ -n "$model_name" ] && [ -n "$mhz" ]; then
+                        khz=$(awk -v m="$mhz" 'BEGIN { printf "%d", m * 1000 }' 2>/dev/null)
+                        if [ -n "$khz" ]; then
+                            LSCPU_MAP="${LSCPU_MAP}${khz}=${model_name}"$'\n'
+                        fi
+                    fi
+                    model_name=""
+                    ;;
+            esac
+        done < <(lscpu 2>/dev/null)
+    fi
+}
+
+# 原子写回静态缓存：先写本次运行独有临时文件再 mv（同目录原子替换）。
+# 并发 cron 各自 mv 时只会有相同内容互相覆盖；写失败（TMPDIR 不可写）静默降级。
+save_static_cache() {
+    local tmp="$RUN_TMP/static.cache" line
+    {
+        printf 'TS=%s\n' "$NOW_EPOCH"
+        printf 'DEV_FULL=%s\n' "$DEV_FULL"
+        printf 'ANDROID_VER=%s\n' "$ANDROID_VER"
+        printf 'KERNEL_VER=%s\n' "$KERNEL_VER"
+        printf 'CPU_CORES=%s\n' "$CPU_CORES"
+        printf 'CPU_MODEL=%s\n' "$CPU_MODEL"
+        while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            printf 'M=%s\n' "$line"
+        done <<< "$LSCPU_MAP"
+    } > "$tmp" 2>/dev/null && mv -f "$tmp" "$STATIC_CACHE" 2>/dev/null
+}
+
+# ============================================================
+# 公网 IPv6 缓存（TTL 300s）
+# ============================================================
+
+# 命中且未过期返回 0 并设置 IPV6_ADDR；否则返回 1。
+load_ipv6_cache() {
+    local first second
+    [ -r "$IPV6_CACHE" ] || return 1
+    { IFS= read -r first; IFS= read -r second; } < "$IPV6_CACHE" || return 1
+    case "$first" in
+        TS=) return 1 ;;
+        TS=*[!0-9]*) return 1 ;;
+        TS=*) ;;
+        *) return 1 ;;
+    esac
+    case "$second" in
+        ADDR=?*) ;;
+        *) return 1 ;;
+    esac
+    [ $(( NOW_EPOCH - ${first#TS=} )) -lt "$IPV6_TTL" ] 2>/dev/null || return 1
+    IPV6_ADDR="${second#ADDR=}"
+    return 0
+}
+
+# 仅缓存成功结果：curl 缺失/失败/空输出时保持字段 "-"，且不写缓存，下一轮继续重试。
+save_ipv6_cache() {
+    local tmp="$RUN_TMP/ipv6.cache"
+    [ -n "${IPV6_ADDR:-}" ] || return 0
+    { printf 'TS=%s\nADDR=%s\n' "$NOW_EPOCH" "$IPV6_ADDR"; } > "$tmp" 2>/dev/null &&
+        mv -f "$tmp" "$IPV6_CACHE" 2>/dev/null
+}
+
+# ============================================================
+# 0. 后台并行启动慢速采集：电池 + 公网 IPv6
+#    这两项原先串行阻塞（电池常 0.5~2s、IPv6 受网络影响），放到后台后
+#    与静态/网络/CPU/内存/磁盘采集重叠，总耗时不再累加。
+# ============================================================
+BAT_JSON_FILE="$RUN_TMP/battery.json"
+IPV6_FILE="$RUN_TMP/ipv6.out"
+
+if command -v termux-battery-status &>/dev/null; then
+    termux-battery-status > "$BAT_JSON_FILE" 2>/dev/null &
+    BAT_PID=$!
+fi
+
+IPV6_ADDR=""
+if ! load_ipv6_cache; then
+    if command -v curl &>/dev/null; then
+        # 公网 IPv6：短超时，避免无 IPv6 网络时拖慢整轮采集
+        curl -6 -s --connect-timeout 1 ifconfig.me > "$IPV6_FILE" 2>/dev/null &
+        IPV6_PID=$!
+    fi
+fi
+
+# ============================================================
+# 1. 设备信息（静态缓存命中则跳过 getprop / uname / lscpu）
+# ============================================================
+if ! load_static_cache; then
+    compute_static
+    save_static_cache
+fi
+
+# ============================================================
+# 2. 网络信息（本地 IP 动态，每轮刷新）
+# ============================================================
+LOCAL_IP=""
+IFACE_NAME=""
+
+if command -v ifconfig &>/dev/null; then
+    # 只调用一次 ifconfig（无参列出全部接口），再按原优先级在 awk 内选接口：
+    #   wlan0 → eth0 → rmnet_data0 → 其它非回环接口（沿用 "auto" 标签）。
+    # 原实现最多要串行调 4 次 ifconfig（手机上单次可达数百 ms），是网络段热点。
+    ifconfig 2>/dev/null | awk '
+        /^[A-Za-z0-9_.-]+:/ { iface = $1; sub(/:$/, "", iface); next }
+        /inet / && $0 !~ /127\.0\.0\.1/ {
+            if ($2 == "") next
+            p = 4
+            if (iface == "wlan0") p = 1
+            else if (iface == "eth0") p = 2
+            else if (iface == "rmnet_data0") p = 3
+            if (best == "" || p < bestp) { best = iface; bestip = $2; bestp = p }
+        }
+        END { if (best != "") printf "%s %s\n", (bestp < 4 ? best : "auto"), bestip }
+    ' > "$RUN_TMP/.net" 2>/dev/null
+    if [ -s "$RUN_TMP/.net" ]; then
+        read -r IFACE_NAME LOCAL_IP < "$RUN_TMP/.net"
+    fi
+fi
+
+# 回收后台 IPv6 任务（缓存未命中时）
+if [ -n "$IPV6_PID" ]; then
+    wait "$IPV6_PID" 2>/dev/null
+    IPV6_PID=""
+    [ -r "$IPV6_FILE" ] && IPV6_ADDR=$(<"$IPV6_FILE")
+    save_ipv6_cache
+fi
+
+# ============================================================
+# 3. CPU 信息
+# ============================================================
+CPU_MODEL="${CPU_MODEL:-ARM}"
+CPU_CORES="${CPU_CORES:-?}"
+
 # CPU 使用率（多层回退：lscpu → cpufreq+/proc/cpuinfo → /proc/stat → top → loadavg）
 # 同时按核心微架构名称分组 → CPU_CLUSTERS_JSON
 get_cpu_usage() {
@@ -75,89 +327,69 @@ get_cpu_usage() {
 
     # ================================================================
     # 方法零：lscpu（最优，直接提供 core 名 + 每核频率）
+    #   集群名映射已由静态缓存提供（LSCPU_MAP），本处只需一次 lscpu -e 取
+    #   每核当前 MHz，再由单个 awk 同时算出总使用率与各集群 JSON。
+    #   原实现按核/按集群反复起 awk/sed/grep（8 核 20+ 次进程），是主要热点。
     # ================================================================
     if command -v lscpu &>/dev/null; then
-        total_usage=0
-        core_count=0
-        local cluster_tmp="$RUN_TMP/.cpu_cluster_tmp"
-        rm -rf "$cluster_tmp" 2>/dev/null
-        mkdir -p "$cluster_tmp" 2>/dev/null
-
-        # --- 解析 lscpu 获取 cluster Model name (kHz key) ---
-        # lscpu 按 cluster 分组输出，配对 Model name + CPU max MHz
-        local model_names="" model max_val_khz
-        while IFS= read -r line; do
-            case "$line" in
-                "Model name:"*)
-                    model=$(echo "$line" | sed 's/^Model name:\s*//' | xargs)
-                    ;;
-                "CPU max MHz:"*)
-                    max_val_khz=$(echo "$line" | grep -oP '[\d.]+' | awk '{printf "%d", $1 * 1000}')
-                    [ -n "$model" ] && [ -n "$max_val_khz" ] && model_names="${model_names}${max_val_khz}=${model}"$'\n'
-                    model=""
+        local cpu_rows usage_json
+        cpu_rows=$(lscpu -e 2>/dev/null)
+        if [ -n "$cpu_rows" ]; then
+            # 映射文件首行若为空时补一个哨兵行，保证 awk 的 FNR==NR 分文件可靠
+            { printf '%s\n' "$LSCPU_MAP"; printf '=\n'; } > "$RUN_TMP/.cpu_map" 2>/dev/null
+            usage_json=$(awk '
+                FNR == NR {
+                    eq = index($0, "=")
+                    if (eq > 1) names[substr($0, 1, eq - 1)] = substr($0, eq + 1)
+                    next
+                }
+                FNR > 1 && NF >= 8 && $6 + 0 > $7 + 0 {
+                    key = sprintf("%.0f", $6 * 1000)
+                    if (!(key in cores)) {
+                        keys[++nkeys] = key
+                        fmin[key] = $7 + 0
+                        fmax[key] = $6 + 0
+                    }
+                    cores[key]++
+                    usum[key] += ($8 - $7) / ($6 - $7) * 100
+                    if ($6 + 0 > fmax[key]) fmax[key] = $6 + 0
+                }
+                END {
+                    # 与旧实现「按集群临时文件名（kHz）glob 排序」保持相同输出顺序
+                    for (i = 2; i <= nkeys; i++) {
+                        v = keys[i]
+                        j = i - 1
+                        while (j >= 1 && keys[j] > v) { keys[j + 1] = keys[j]; j-- }
+                        keys[j + 1] = v
+                    }
+                    total = 0
+                    cnt = 0
+                    json = ""
+                    for (i = 1; i <= nkeys; i++) {
+                        k = keys[i]
+                        c = cores[k]
+                        u = usum[k] / c
+                        total += usum[k]
+                        cnt += c
+                        name = names[k]
+                        if (name == "") name = "Cluster-" sprintf("%d", fmax[k]) "MHz"
+                        gsub(/\\/, "\\\\", name)
+                        gsub(/"/, "\\\"", name)
+                        json = json (i > 1 ? "," : "") "\"" name "\":{\"cores\":" c ",\"usage\":" sprintf("%.1f", u) ",\"freq_max\":" sprintf("%d", fmax[k]) ",\"freq_min\":" sprintf("%d", fmin[k]) "}"
+                    }
+                    if (cnt > 0) printf "%.1f\t{%s}\n", total / cnt, json
+                }
+            ' "$RUN_TMP/.cpu_map" - <<< "$cpu_rows")
+            case "$usage_json" in
+                *$'\t'*)
+                    CPU_USAGE="${usage_json%%$'\t'*}"
+                    CPU_CLUSTERS_JSON="${usage_json#*$'\t'}"
+                    rm -f "$RUN_TMP/.cpu_map" 2>/dev/null
+                    return
                     ;;
             esac
-        done < <(lscpu 2>/dev/null)
-
-        # --- 用 awk 解析 lscpu -e（空格对齐列，非 tab）---
-        # 输出格式: cpu key_khz core_usage maxmhz minmhz
-        # key_khz = maxmhz * 1000，与 model_names 的 key 一致
-        lscpu -e 2>/dev/null | awk 'NR>1 && NF>=8 && $6+0 > $7+0 {
-            printf "%s %.0f %.1f %.4f %.4f\n", $1, $6*1000, ($8-$7)/($6-$7)*100, $6, $7;
-        }' > "${cluster_tmp}/.lscpu_parsed"
-
-        while read -r cpu mhz_key core_usage maxmhz minmhz; do
-            [ -z "$mhz_key" ] && continue
-
-            total_usage=$(awk "BEGIN { printf \"%.1f\", $total_usage + $core_usage }" 2>/dev/null)
-            core_count=$((core_count + 1))
-
-            local cfile="${cluster_tmp}/${mhz_key}"
-            if [ -f "$cfile" ]; then
-                read -r old_cores old_usum old_fmax old_fmin < "$cfile"
-                new_cores=$((old_cores + 1))
-                new_usum=$(awk "BEGIN { printf \"%.1f\", $old_usum + $core_usage }" 2>/dev/null)
-                [ "$(awk -v a="$maxmhz" -v b="$old_fmax" 'BEGIN { print (a+0 > b+0 ? 1 : 0) }' 2>/dev/null)" = "1" ] && old_fmax="$maxmhz"
-                echo "$new_cores $new_usum $old_fmax $old_fmin" > "$cfile"
-            else
-                echo "1 $core_usage $maxmhz $minmhz" > "$cfile"
-            fi
-        done < "${cluster_tmp}/.lscpu_parsed"
-
-        if [ "$core_count" -gt 0 ] 2>/dev/null; then
-            CPU_USAGE=$(fval "$total_usage / $core_count" "0.0")
-
-            # --- 生成集群 JSON ---
-            local first=1 c_cores c_usum c_fmax c_fmin c_usage c_max_int c_min_int cluster_name
-            CPU_CLUSTERS_JSON=""
-            for cfile in "${cluster_tmp}"/*; do
-                [ -f "$cfile" ] || continue
-                read -r c_cores c_usum c_fmax c_fmin < "$cfile"
-                c_usage=$(fval "$c_usum / $c_cores" "0.0")
-                c_max_int=$(echo "$c_fmax" | awk '{printf "%d", $1}')
-                c_min_int=$(echo "$c_fmin" | awk '{printf "%d", $1}')
-
-                # 通过文件名（kHz key）匹配 model name
-                cluster_name=""
-                local key_khz
-                key_khz=$(basename "$cfile")
-                cluster_name=$(echo "$model_names" | grep "^${key_khz}=" | cut -d= -f2)
-                [ -z "$cluster_name" ] && cluster_name="Cluster-${c_max_int}MHz"
-                # 集群名来自 lscpu Model name，可能含引号/反斜杠，须 JSON 转义
-                # （此路径绕过了末尾 clean_str，audit C2）
-                cluster_name=$(printf '%s' "$cluster_name" | sed 's/\\/\\\\/g; s/"/\\"/g')
-
-                if [ "$first" -eq 1 ]; then first=0; else CPU_CLUSTERS_JSON="${CPU_CLUSTERS_JSON},"; fi
-                CPU_CLUSTERS_JSON="${CPU_CLUSTERS_JSON}\"${cluster_name}\":{\"cores\":${c_cores},\"usage\":${c_usage},\"freq_max\":${c_max_int},\"freq_min\":${c_min_int}}"
-            done
-            if [ -n "$CPU_CLUSTERS_JSON" ]; then
-                CPU_CLUSTERS_JSON="{${CPU_CLUSTERS_JSON}}"
-            fi
-
-            rm -rf "$cluster_tmp" 2>/dev/null
-            return
+            rm -f "$RUN_TMP/.cpu_map" 2>/dev/null
         fi
-        rm -rf "$cluster_tmp" 2>/dev/null
     fi
 
     # ================================================================
@@ -314,48 +546,6 @@ get_cpu_usage() {
     CPU_USAGE="0.0"
 }
 
-# ============================================================
-# 1. 设备信息
-# ============================================================
-DEV_MODEL=$(getprop ro.product.model 2>/dev/null || echo "Unknown")
-DEV_BRAND=$(getprop ro.product.brand 2>/dev/null || echo "")
-ANDROID_VER=$(getprop ro.build.version.release 2>/dev/null || echo "?")
-KERNEL_VER=$(sval "$(uname -r)" "?")
-
-if [ -n "$DEV_BRAND" ] && [ "$DEV_BRAND" != "Unknown" ]; then
-    DEV_FULL="${DEV_BRAND} ${DEV_MODEL}"
-else
-    DEV_FULL="$DEV_MODEL"
-fi
-
-# ============================================================
-# 2. 网络信息
-# ============================================================
-LOCAL_IP=""
-IPV6_ADDR=""
-IFACE_NAME=""
-
-if command -v ifconfig &>/dev/null; then
-    for iface in wlan0 eth0 rmnet_data0; do
-        LOCAL_IP=$(ifconfig "$iface" 2>/dev/null | grep 'inet ' | awk '{print $2}' | head -1)
-        if [ -n "$LOCAL_IP" ]; then IFACE_NAME="$iface"; break; fi
-    done
-    if [ -z "$LOCAL_IP" ]; then
-        LOCAL_IP=$(ifconfig 2>/dev/null | grep 'inet ' | grep -v '127.0.0.1' | awk '{print $2}' | head -1)
-        [ -n "$LOCAL_IP" ] && IFACE_NAME="auto"
-    fi
-fi
-
-# 公网 IPv6（直接 curl，短超时；Termux 无 root 无法预检查 /proc 或 ifconfig）
-IPV6_ADDR=$(curl -6 -s --connect-timeout 1 ifconfig.me 2>/dev/null || echo "")
-
-# ============================================================
-# 3. CPU 信息
-# ============================================================
-CPU_CORES=$(nproc 2>/dev/null || echo "?")
-CPU_MODEL=$(getprop ro.board.platform 2>/dev/null || echo "")
-[ -z "$CPU_MODEL" ] && CPU_MODEL=$(getprop ro.product.cpu.abi 2>/dev/null || echo "ARM")
-
 get_cpu_usage
 
 # ============================================================
@@ -364,12 +554,20 @@ get_cpu_usage
 MEM_TOTAL_FMT="?"
 MEM_USED_FMT="?"
 MEM_UNIT="MB"
+MEM_TOTAL=""
+MEM_USED=""
+SWAP_TOTAL=""
+SWAP_USED=""
 
 if command -v free &>/dev/null; then
     FREE_OUT=$(free -m 2>/dev/null)
     if [ -n "$FREE_OUT" ]; then
-        MEM_TOTAL=$(echo "$FREE_OUT" | awk '/^Mem:/{print $2}')
-        MEM_USED=$(echo "$FREE_OUT"  | awk '/^Mem:/{print $3}')
+        # 一次 awk 同时取出 Mem/Swap 四个数（原实现 4 次 awk）
+        read -r MEM_TOTAL MEM_USED SWAP_TOTAL SWAP_USED < <(awk '
+            /^Mem:/  { mt = $2; mu = $3 }
+            /^Swap:/ { st = $2; su = $3 }
+            END { printf "%s %s %s %s\n", mt, mu, st, su }
+        ' <<< "$FREE_OUT" 2>/dev/null)
         if [ -n "$MEM_TOTAL" ] && [ -n "$MEM_USED" ] && [ "$MEM_TOTAL" -eq "$MEM_TOTAL" ] 2>/dev/null && [ "$MEM_USED" -eq "$MEM_USED" ] 2>/dev/null; then
             if [ "$MEM_TOTAL" -ge 1024 ] 2>/dev/null; then
                 MEM_UNIT="GB"
@@ -387,8 +585,6 @@ fi
 SWAP_TOTAL_FMT="0"
 SWAP_USED_FMT="0"
 if [ -n "$FREE_OUT" ]; then
-    SWAP_TOTAL=$(echo "$FREE_OUT" | awk '/^Swap:/{print $2}')
-    SWAP_USED=$(echo  "$FREE_OUT" | awk '/^Swap:/{print $3}')
     if [ -n "$SWAP_TOTAL" ] && [ -n "$SWAP_USED" ] && [ "$SWAP_TOTAL" -eq "$SWAP_TOTAL" ] 2>/dev/null && [ "$SWAP_USED" -eq "$SWAP_USED" ] 2>/dev/null; then
         if [ "$SWAP_TOTAL" -ge 0 ] 2>/dev/null; then
             if [ "$SWAP_TOTAL" -ge 1024 ] 2>/dev/null; then
@@ -426,19 +622,27 @@ UPTIME_RAW=$(uptime -p 2>/dev/null | sed 's/^up //')
 [ -n "$UPTIME_RAW" ] && UPTIME="$UPTIME_RAW"
 
 # ============================================================
-# 7. 电池信息（需要 termux-api）
+# 7. 电池信息（需要 termux-api；采集在脚本开头已后台启动）
 # ============================================================
 BAT_LEVEL=""
 BAT_STATUS=""
 BAT_TEMP=""
 
-if command -v termux-battery-status &>/dev/null; then
-    BAT_JSON=$(termux-battery-status 2>/dev/null || echo "")
+if [ -n "$BAT_PID" ]; then
+    wait "$BAT_PID" 2>/dev/null
+    BAT_PID=""
+fi
+
+if [ -r "$BAT_JSON_FILE" ]; then
+    BAT_JSON=$(<"$BAT_JSON_FILE")
     if [ -n "$BAT_JSON" ]; then
-        BAT_LEVEL=$(echo "$BAT_JSON"    | grep -oE '"percentage": *[0-9]+' | cut -d: -f2 | xargs)
-        BAT_STATUS=$(echo "$BAT_JSON"   | grep -oE '"status": *"[^"]*"' | cut -d: -f2 | xargs | tr -d '"')
-        BAT_TEMP_RAW=$(echo "$BAT_JSON" | grep -oE '"temperature": *[0-9.]+' | cut -d: -f2 | xargs)
-        [ -n "$BAT_TEMP_RAW" ] && BAT_TEMP="$BAT_TEMP_RAW"
+        # 纯 bash 正则解析，替代原来的 echo|grep|cut|xargs 三次 fork
+        BAT_RE_LEVEL='"percentage": *([0-9]+)'
+        BAT_RE_STATUS='"status": *"([^"]*)"'
+        BAT_RE_TEMP='"temperature": *([0-9.]+)'
+        [[ $BAT_JSON =~ $BAT_RE_LEVEL ]] && BAT_LEVEL="${BASH_REMATCH[1]}"
+        [[ $BAT_JSON =~ $BAT_RE_STATUS ]] && BAT_STATUS="${BASH_REMATCH[1]}"
+        [[ $BAT_JSON =~ $BAT_RE_TEMP ]] && BAT_TEMP="${BASH_REMATCH[1]}"
     fi
 fi
 
@@ -446,63 +650,129 @@ fi
 # 8. 正在运行的服务（自动检测，无需 root）
 #    策略：扫描所有进程 → 过滤噪音 → 去重 → 必要时从参数解析真实名称
 #    如需排除某服务，添加到下面 NOISE 列表中即可
+#    性能：过滤/去重改用 bash 内建匹配，不再逐行 fork grep/basename；
+#    进程快照只取两次 ps（pid+comm / pid+args），替代原来每个候选进程
+#    一次 pgrep + 一次 ps -p（手机上单次 100~300ms）。
 # ============================================================
 SVC_ARRAY=""
 SVC_COUNT=0
+PS_LIST=""
+PS_ARGS=""
 
 add_svc() {
-    local name
-    name=$(echo "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    local name="${1-}"
+    name="${name//\\/\\\\}"
+    name="${name//\"/\\\"}"
     [ -n "$SVC_ARRAY" ] && SVC_ARRAY="${SVC_ARRAY},"
     SVC_ARRAY="${SVC_ARRAY}\"${name}\""
     SVC_COUNT=$((SVC_COUNT + 1))
 }
 
+# 从 PS_ARGS 快照里取某个 pid 的完整命令行（纯 bash，避免 ps -p 再 fork）
+args_of() {
+    local want="$1" line
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        line="${line#"${line%%[![:space:]]*}"}"
+        if [ "${line%% *}" = "$want" ]; then
+            printf '%s\n' "${line#* }"
+            return 0
+        fi
+    done <<< "$PS_ARGS"
+    return 1
+}
+
 # 噪音列表（basename 后匹配，不视为服务的进程）
 NOISE="bash|zsh|sh|dash|fish|-bash|-zsh|-sh|su|sudo|login|ps|grep|awk|sed|find|cat|ls|top|head|tail|wc|sort|uniq|xargs|cut|tr|sleep|echo|pstree|pgrep|kill|killall|tmux|screen|dbus-daemon|logcat|getprop|erl_child_setup|inet_gethost|epmd|disksup"
+# 从命令行解析真实服务名（与原 grep -oP '[^/ ]+\.py' / grep -oP '/opt/\K[^/]+' 等价）
+PY_RE='[^/ ]+\.py'
+BEAM_RE='/opt/([^/]+)'
 
 detect_services() {
-    local seen="" comm raw name pid
+    local seen="" comm raw name pid pname line args
+    local -a comms=()
+    local i j tmp
 
-    while IFS= read -r raw; do
+    # 两次 ps 快照：pid+comm 用于遍历进程名，pid+args 用于解析 python/beam 真实名称
+    PS_LIST=$(ps -e -o pid=,comm= --no-headers 2>/dev/null) || PS_LIST=""
+    PS_ARGS=$(ps -e -o pid=,args= --no-headers 2>/dev/null) || PS_ARGS=""
+
+    # 收集进程名并去重（保持旧实现 `ps | sort -u` 的字典序输出，LC_ALL=C 下按字节序）
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        line="${line#"${line%%[![:space:]]*}"}"
+        raw="${line#* }"
         [ -z "$raw" ] && continue
+        [ "$raw" = "$line" ] && continue
+        tmp=0
+        for i in "${comms[@]}"; do
+            if [ "$i" = "$raw" ]; then tmp=1; break; fi
+        done
+        [ "$tmp" -eq 1 ] && continue
+        comms+=("$raw")
+    done <<< "$PS_LIST"
 
-        # 1. 路径压缩：取 basename（/usr/bin/proot → proot）
-        comm=$(basename "$raw" 2>/dev/null || echo "$raw")
+    for ((i = 1; i < ${#comms[@]}; i++)); do
+        tmp="${comms[i]}"
+        j=$((i - 1))
+        while [ "$j" -ge 0 ] && [[ "${comms[j]}" > "$tmp" ]]; do
+            comms[j + 1]="${comms[j]}"
+            j=$((j - 1))
+        done
+        comms[j + 1]="$tmp"
+    done
+
+    for raw in "${comms[@]}"; do
+        # 1. 路径压缩：取 basename（bash 内建，不再 fork basename）
+        comm="${raw##*/}"
 
         # 2. nginx 变体归一化
         case "$comm" in nginx:*) comm="nginx" ;; esac
 
         # 3. 跳过噪音和系统进程
-        echo "$comm" | grep -qE "^(${NOISE})$" && continue
-        echo "$comm" | grep -q '^com\.' && continue
+        [[ "$comm" =~ ^(${NOISE})$ ]] && continue
+        [[ "$comm" == com.* ]] && continue
 
         name="$comm"
 
-        # 4. 通用进程名 → 从命令参数解析真实服务
+        # 4. 通用进程名 → 从命令参数解析真实服务（参数来自 PS_ARGS 快照）
         case "$comm" in
             python|python3)
-                for pid in $(pgrep -x "$comm" 2>/dev/null); do
-                    pname=$(ps -p "$pid" -o args= 2>/dev/null | grep -oP '[^/ ]+\.py' | head -1)
+                while IFS= read -r line; do
+                    [ -z "$line" ] && continue
+                    line="${line#"${line%%[![:space:]]*}"}"
+                    pid="${line%% *}"
+                    [ "${line#* }" = "$raw" ] || continue
+                    args=$(args_of "$pid")
+                    pname=""
+                    [[ $args =~ $PY_RE ]] && pname="${BASH_REMATCH[0]}"
                     [ -z "$pname" ] && pname="$comm"
-                    echo " $seen " | grep -qF " $pname " && continue
+                    [[ "$seen " == *" $pname "* ]] && continue
                     seen="${seen} ${pname}"
                     add_svc "$pname"
-                done
+                done <<< "$PS_LIST"
                 continue
                 ;;
             beam\.smp)
-                pid=$(pgrep -x beam.smp 2>/dev/null | head -1)
-                [ -n "$pid" ] && name=$(ps -p "$pid" -o args= 2>/dev/null | grep -oP '/opt/\K[^/]+' | head -1)
+                name=""
+                while IFS= read -r line; do
+                    [ -z "$line" ] && continue
+                    line="${line#"${line%%[![:space:]]*}"}"
+                    pid="${line%% *}"
+                    [ "${line#* }" = "$raw" ] || continue
+                    args=$(args_of "$pid")
+                    [[ $args =~ $BEAM_RE ]] && name="${BASH_REMATCH[1]}"
+                    break
+                done <<< "$PS_LIST"
                 [ -z "$name" ] && name="beam.smp"
                 ;;
         esac
 
         # 去重
-        echo " $seen " | grep -qF " $name " && continue
+        [[ "$seen " == *" $name "* ]] && continue
         seen="${seen} ${name}"
         add_svc "$name"
-    done < <(ps -e -o comm= --no-headers 2>/dev/null | sort -u)
+    done
 }
 
 detect_services
@@ -510,25 +780,32 @@ detect_services
 # ============================================================
 # 9. 数值清洗 & JSON 生成
 # ============================================================
+
+# 数值清洗：纯 bash 实现（原来每个字段都 fork 一次 echo|xargs[|grep]，共 25 次）
 clean_num() {
-    local v="$1" def="${2:-0}"
-    v=$(echo "$v" | xargs 2>/dev/null)
+    local v="${1-}" def="${2:-0}"
+    v="${v#"${v%%[![:space:]]*}"}"
+    v="${v%"${v##*[![:space:]]}"}"
     if [ -z "$v" ] || [ "$v" = "?" ] || [ "$v" = "-" ]; then
-        echo "$def"
-    elif echo "$v" | grep -qE '^[0-9]+\.?[0-9]*$'; then
-        echo "$v"
+        printf '%s\n' "$def"
+    elif [[ "$v" =~ ^[0-9]+\.?[0-9]*$ ]]; then
+        printf '%s\n' "$v"
     else
-        echo "$def"
+        printf '%s\n' "$def"
     fi
 }
 
+# 字符串清洗：去首尾空白、空值/问号回退默认值、转义反斜杠与双引号（纯 bash）
 clean_str() {
-    local v="$1" def="${2:--}"
-    v=$(echo "$v" | xargs 2>/dev/null)
+    local v="${1-}" def="${2:--}"
+    v="${v#"${v%%[![:space:]]*}"}"
+    v="${v%"${v##*[![:space:]]}"}"
     if [ -z "$v" ] || [ "$v" = "?" ]; then
-        echo "$def"
+        printf '%s\n' "$def"
     else
-        echo "$v" | sed 's/\\/\\\\/g; s/"/\\"/g'
+        v="${v//\\/\\\\}"
+        v="${v//\"/\\\"}"
+        printf '%s\n' "$v"
     fi
 }
 
@@ -555,7 +832,9 @@ V_BAT_STATUS=$(clean_str "${BAT_STATUS:-}" "-")
 V_BAT_TEMP=$(clean_num "${BAT_TEMP:-0}" "0")
 V_SVC_COUNT="$SVC_COUNT"
 
-mkdir -p "$(dirname "$OUTPUT")" 2>/dev/null || true
+OUT_DIR="${OUTPUT%/*}"
+[ "$OUT_DIR" = "$OUTPUT" ] && OUT_DIR="."
+mkdir -p "$OUT_DIR" 2>/dev/null || true
 
 TS=$(date -Iseconds 2>/dev/null || date +"%Y-%m-%dT%H:%M:%S%z" 2>/dev/null || date 2>/dev/null || echo "?")
 
@@ -590,8 +869,10 @@ mv "$OUT_TMP" "$OUTPUT" || { echo "cron.sh: 写入 $OUTPUT 失败" >&2; exit 1; 
 
 # 轻量校验（无 jq 依赖）：去掉首尾空白后以 { 开头、} 结尾即视为基本合法，
 # 异常时提示便于排查（文件常以换行收尾，故先去除空白再比对）。
-first=$(tr -d '[:space:]' < "$OUTPUT" | head -c1)
-last=$(tr -d '[:space:]' < "$OUTPUT" | tail -c1)
+OUT_BODY=$(<"$OUTPUT")
+OUT_BODY="${OUT_BODY//[[:space:]]/}"
+first="${OUT_BODY:0:1}"
+last="${OUT_BODY: -1}"
 if [ "$first" != "{" ] || [ "$last" != "}" ]; then
     echo "cron.sh: 警告: $OUTPUT 格式异常（首={$first 尾=$last）" >&2
 fi

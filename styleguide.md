@@ -63,7 +63,7 @@ Blog-termux/
 | `Html/` 只读 | HTML 页面文件，由 `gen_index.sh` 索引 |
 | `Image/` 只读 | 图片资源，由 `gen_index.sh` 索引 |
 | `resume/` 独立子项目 | 自含入口 `resume/index.html` + `resume/js/` + `resume/css/`，不引入主项目模块 |
-| 业务逻辑只在 `js/` | HTML 里不写 `<script>` 内联逻辑（除 `type="module"` 的单行入口） |
+| 业务逻辑只在 `js/` | HTML 里不写 `<script>` 内联逻辑（除 `type="module"` 的单行入口与 `js/theme-boot.js` 这个防 FOUC 经典脚本） |
 | 新模块先问归属 | 新功能属于"渲染类"放对应的 `xxx.js`；属于"通用工具"放 `utils.js`；两者都不像，考虑新建模块而不是塞进 `app.js` |
 
 **插件边界（标签页级功能）：**
@@ -87,6 +87,7 @@ Blog-termux/
 - 新模块默认使用 **具名导出**（`export function foo() {}`），不用 `export default`，便于 IDE 跳转和 tree-shaking。例外：插件模块 `js/plugins/*.js` 按宿主契约必须 `export default` 一个插件对象，不受此规则约束。
 - `main.js` 只做一件事：`import './app.js'`，不允许添加其他逻辑。
 - 依赖关系必须能从文件顶部的 `import` 语句直接读出。运行时动态 import 只允许两处已批准的懒加载：`md-viewer` 的 `import('./tikz-renderer.js')` 与插件宿主的 `import('./plugins/' + file)`；其余路径不得拼接。
+- 唯一不适用 ES Module 的业务脚本是 `js/theme-boot.js`：它必须是**经典脚本**（`<script>` 无 `type="module"`），因为 `type="module"` 默认 defer，会晚于样式表生效，无法在首帧前写好 `data-theme`。除这一个防 FOUC 引导脚本外，`js/` 下不允许再出现非 ES Module 的业务代码。
 
 ### 3.2 命名规范
 
@@ -263,13 +264,14 @@ function template() {
 
 ```bash
 npm run lint    # eslint js/ sw.js --ext .js,.mjs + stylelint + shellcheck（含 build.sh）
-npm test        # plugin-host / plugins 契约 / app 冒烟 / models / tikz
+npm test        # 11 个 Node 套件：plugin-host / plugins 契约 / app 冒烟 / sanitizer /
+                #   models（core + integration + runtime）/ tikz / md-viewer / utils / footnotes
 npm run format  # prettier 自动格式化
 bash build.sh   # CSS 构建 + 内容指纹回写 sw.js 与 index.html 的版本号
 ```
 
 CI（GitHub Actions）配置了两个 workflow：
-- **`lint.yml`** — PR / push main 时运行 JS / CSS / Shell 检查与 `npm test`，未通过禁止合并
+- **`lint.yml`** — PR / push main 时依次运行符号链接校验、中英文 README 同步校验（`^## ` 二级标题数量 + 代码围栏数量必须一致）、JS / CSS / Shell 检查与 `npm test`，未通过禁止合并
 - **`release.yml`** — tag 推送时 lint + 测试通过后构建发布
 
 ---
@@ -298,6 +300,7 @@ refactor(utils): 拆分 getSafeUrl 的协议白名单逻辑
 | 模块 | 全局暴露方式 | 依赖 | 职责 |
 |---|---|---|---|
 | `theme.js` | `import` | 无 | 主题切换、localStorage 持久化 |
+| `theme-boot.js` | 经典脚本（`<script>`，非 ES Module） | 无 | 主题防 FOUC 引导：在 `<head>` 中同步执行，首帧前按 localStorage / 系统偏好设好主题；不 import 任何模块，也不挂 window |
 | `utils.js` | `import { Utils }` | 无 | 通用工具函数（转义、URL 校验、格式化） |
 | `constants.js` | `import` | 无 | 路径常量 |
 | `sanitizer.js` | `import` | 无 | HTML 白名单过滤 |
@@ -326,6 +329,9 @@ refactor(utils): 拆分 getSafeUrl 的协议白名单逻辑
 | `models.integration.test.mjs` | `node` | `models.js`/CSS/SW | 模型 tab 的 DOM id、CSS 类、状态与 SW 接线 |
 | `models.runtime.test.mjs` | `node` | `models.js` | 模型 init → fetch → probe → filter → leave 运行时链路 |
 | `tikz-renderer.test.mjs` | `node` | `tikz/*` | TikZ 引擎 core/history/audit 套件 |
+| `md-viewer.test.mjs` | `node` | `md-viewer.js` | md-viewer 纯逻辑：数学块提取与占位、围栏/行内代码保护、行内公式探测、图片路径解析 |
+| `utils.test.mjs` | `node` | `utils.js` | utils 工具函数：`escapeHtml` / `slugify` / `getSafeUrl` 白名单 / `fetchIndexOrAutoindex` 双源降级 |
+| `footnotes.test.mjs` | `node` | `footnotes.js` | footnotes 脚注预处理：`[^id]` 定义与引用编号、返回链接、代码块内不处理、无定义原样保留 |
 | `main.js` | — | `app.js` | 唯一入口，单行 import |
 | `resume/js/resume.js` | 独立 ES Module（自执行入口） | 无 | 个人简历渲染：主题切换/配置加载/DOM 渲染 |
 

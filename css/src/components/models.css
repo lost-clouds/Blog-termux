@@ -229,6 +229,12 @@
     min-width: 0;
 }
 
+/* 状态列：徽章是 inline-block，用 flex 让它在单元格内垂直居中、单行不换行 */
+.models-cell-status {
+    display: flex;
+    align-items: center;
+}
+
 /* 模型 ID：两行结构（ID + 提供方），均单行省略防长 ID 撑破栅格 */
 .models-cell-id {
     display: flex;

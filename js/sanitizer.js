@@ -49,8 +49,16 @@ const ALLOWED_ATTRS = {
     input: { type: 1, disabled: 1, checked: 1 },
 };
 
-const SAFE_HREF = /^(https?:|mailto:|#|\/|\.\/|\.\.\/)/i;
+// 反斜杠与 C0 控制字符（\u0000-\u001f、\u007f）必须在匹配白名单前拒绝：
+// 浏览器解析 URL 时会把 `\` 规范化为 `/`（`/\evil.com` 等价于 `//evil.com`），
+// 并会先剥掉制表符/换行等控制字符（`java\tscript:alert(1)` 变成 `javascript:`）。
+// 若只依赖前缀正则，这两类写法都能绕过白名单直达外站或执行脚本。
+const UNSAFE_URL_CHARS = /[\\\u0000-\u001f\u007f]/;
+// 协议相对地址 `//evil.com` 会沿用页面协议直达外站（开放跳转），因此 `/` 分支
+// 用负向前瞻排除 `//`；单斜杠的站内绝对路径 `/path` 仍然放行。
+const SAFE_HREF = /^(https?:|mailto:|#|\/(?!\/)|\.\/|\.\.\/)/i;
 const UNSAFE_SRC = /^(javascript:|data:|vbscript:)/i;
+const PROTOCOL_RELATIVE = /^\/\//;
 // class 只放行渲染管线自己产生的语义类，避免外部样式覆盖站内 UI。
 const SAFE_CLASS = /^(language-|katex|footnote|toc-|anchor|markdown-body|math)/;
 
@@ -140,10 +148,10 @@ function _sanitizeHtml(html) {
                 removeAttrs.push(name);
                 continue;
             }
-            if (name === 'href' && val && !SAFE_HREF.test(val)) {
+            if (name === 'href' && val && !isSafeHref(val)) {
                 el.setAttribute(name, '#');
             }
-            if (name === 'src' && val && UNSAFE_SRC.test(val)) {
+            if (name === 'src' && val && !isSafeSrc(val)) {
                 removeAttrs.push(name);
             }
             if (name === 'class' && val) {
@@ -172,6 +180,31 @@ function _sanitizeHtml(html) {
             // setAttribute 已改写过的 class/style 若也在移除列表，直接删除即可（最终态一致）
             el.removeAttribute(removeAttrs[j]);
         }
+    }
+
+    /**
+     * 校验 href：拒绝协议相对 `//`、反斜杠与控制字符，其余按协议/站内路径白名单放行。
+     * 口径与 utils.getSafeUrl 保持一致（浏览器规范化造成的绕过不留给正则前缀兜底）。
+     * @param {string} val
+     * @returns {boolean}
+     */
+    function isSafeHref(val) {
+        const raw = String(val).trim();
+        if (!raw || UNSAFE_URL_CHARS.test(raw)) return false;
+        return SAFE_HREF.test(raw);
+    }
+
+    /**
+     * 校验 img src：拒绝协议相对 `//`、反斜杠、控制字符与可执行/内联协议；
+     * http(s) 外链、站内相对路径与 /api/images/... 继续放行。
+     * @param {string} val
+     * @returns {boolean}
+     */
+    function isSafeSrc(val) {
+        const raw = String(val).trim();
+        if (!raw || UNSAFE_URL_CHARS.test(raw)) return false;
+        if (PROTOCOL_RELATIVE.test(raw)) return false;
+        return !UNSAFE_SRC.test(raw);
     }
 
     /**

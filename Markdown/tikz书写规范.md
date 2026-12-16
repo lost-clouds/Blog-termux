@@ -1,8 +1,8 @@
 # Blog-termux · TikZ 书写规范
 
 > 本规范是 **Blog-termux** 自带 TikZ→SVG 渲染引擎（`js/tikz-renderer.js`，逻辑位于
-> `js/tikz/*` 13 个模块）的**完整语法子集与写法学**，并附带大量**可直接照抄的示例代码**。
-> 它同时是本站 Math 系列（`Markdown/Math/`，80+ 个 ```tikz``` 代码块）的唯一事实标准。
+> `js/tikz/*` 16 个模块）的**完整语法子集与写法学**，并附带大量**可直接照抄的示例代码**。
+> 它同时是本站 Math 系列（`Markdown/Math/`，20+ 篇文章、80+ 个 ```tikz``` 代码块）的唯一事实标准。
 >
 > 一切书写都以**本规范**为准，而不是以完整 LaTeX/TikZ 手册为准——超出子集的语法会被
 > 忽略或整块降级为源码（降级样式见 `css/src/components/tikz.css` 的 `.tikz-error`）。
@@ -321,7 +321,7 @@ pink violet olive lime magenta darkgray lightgray`。
 > 注意：`arc` 需要前一坐标作为起点（当前点）。单独用 `arc` 而没有前置 `(x,y)` 会退化。
 > 若圆弧需精确 SVG 大弧语义，可改用贝塞尔近似替代；本近似适用于角度标注等常见场景。
 
-### 7.5 圆与矩形
+### 7.6 圆与矩形
 
 ```tikz
 \fill[orange!50] (-2,0) circle (2pt);       % 实心小圆点
@@ -332,7 +332,7 @@ pink violet olive lime magenta darkgray lightgray`。
 \draw[green, rounded corners=6pt] (7,-2) rectangle (10,-4);  % 圆角矩形
 ```
 
-### 7.6 函数曲线 plot
+### 7.7 函数曲线 plot
 
 `plot (\x,{表达式})`，用 `domain=a:b` 指定 x 范围（默认 `-2:2`），
 采样 90 点。支持表达式内的四则、函数、\x 变量。**推荐每条曲线单独一张图、
@@ -366,7 +366,7 @@ pink violet olive lime magenta darkgray lightgray`。
 
 > 注：`r` 弧度标记会被识别并忽略，表达式仍按 TikZ 角度/弧度语义求值。
 
-### 7.7 网格 + 曲线 + 采样点（函数图标准样式）
+### 7.8 网格 + 曲线 + 采样点（函数图标准样式）
 
 ```tikz
 \draw[very thin, gray!30] (-1,-1) grid (4,4);
@@ -619,4 +619,4 @@ pink violet olive lime magenta darkgray lightgray`。
 | 节点文本贼大 | 长内联公式 | 拆分数/用 `font=\small`，§5.3 |
 | 小圆点被撑大 | inner sep 默认偏大 | `inner sep=0pt` 或 `2.5pt`，§4.4 |
 | foreach 后面的线不见了 | 循环体 `}` 后缺分号 | 补 `;`，§9.5 |
-| 中文 node 不渲染 | 主题字体不含 CJK | 改用英文/数学，§12.8 |
+| 中文 node 不渲染 | 主题字体不含 CJK | 改用英文/数学，见 §12 第 8 条 |

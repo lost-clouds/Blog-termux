@@ -48,7 +48,9 @@ curl -sSLO https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js
 
 # 3. Configure Nginx
 cp example/Blog.conf $PREFIX/etc/nginx/conf.d/Blog.conf
-# Edit: replace /path/to/Blog-termux with the actual absolute path
+# Edit: replace /path/to/Blog-termux with the actual absolute path,
+#       and replace the CSP connect-src placeholder with your CLIProxyAPI origin
+#       (see "Security notes" in the Deployment Guide below)
 
 # 4. Setup dashboard cron (every 30s)
 # Add to crontab (both entries together make it once per 30s: minute 0s + 30s):
@@ -92,6 +94,7 @@ index.html (SPA entry point)
 
 ```
 index.html
+  ├─ theme-boot.js (head, synchronous, anti-FOUC theme bootstrap; no imports)
   └─ marked.min.js (global) + main.js
         └─ app.js — plugin host (tab bar, hash routing, lifecycle, SW)
               ├─ theme.js / lightbox.js            always loaded
@@ -99,14 +102,15 @@ index.html
               └─ plugins/manifest.js               ordered feature list
                     ├─ ./dashboard.js → dashboard.js (constants.js)
                     ├─ ./nav.js       → navigation.js (utils.js, constants.js)
-                    ├─ ./blog.js      → blog.js → md-viewer.js → sanitizer / footnotes
+                    ├─ ./blog.js      → blog.js → md-viewer.js → sanitizer / footnotes / katex-loader
+                    │                            (+ utils / lightbox / constants)
                     │                            → mermaid-renderer.js (lazy mermaid lib)
                     │                            → tikz-renderer.js   (lazy; only if a tikz block exists)
                     ├─ ./gallery.js   → gallery.js (utils.js, lightbox.js)
                     └─ ./models.js    → models.js (models-core.js — pure logic)
 ```
 
-All business JS uses **ES Modules** with explicit `import`/`export`. `main.js` is a single line `import './app.js'`. The only regular `<script>` is `lib/marked.min.js`.
+All business JS uses **ES Modules** with explicit `import`/`export`. `main.js` is a single line `import './app.js'`. The only regular `<script>` tags are `lib/marked.min.js` (global Markdown parser) and `js/theme-boot.js` (head-synchronous theme bootstrap that prevents a light/dark flash before CSS loads; it imports nothing and is not an ES Module).
 
 Each plugin module is imported **the first time its tab is activated** (`import('./plugins/' + file)`); plugins that were never visited are never fetched, parsed or executed. Adding a feature = new file in `js/plugins/` + one manifest entry.
 
@@ -119,7 +123,7 @@ Each plugin module is imported **the first time its tab is activated** (`import(
 | Shared renderers | `md-viewer.js`, `tikz/*`, `mermaid-renderer.js` | ❌ | Used by the blog plugin; the TikZ engine is itself lazy-imported only when an article contains a tikz block |
 | Pure logic | `models-core.js`, `core/plugin-host.js` | ❌ | DOM-free, unit-tested; a plugin wraps them |
 
-The manifest is deliberately **static** (no remote install): the site is offline-first and the Service Worker precaches each plugin module, so the list must be known at build time.
+The manifest is deliberately **static** (no remote install): the site is offline-first and the Service Worker precaches every plugin module and the whole TikZ engine, so the list must be known at build time. The only exception is the 3.4MB Mermaid bundle, which is cached on first use instead (see `sw.js` in the module table below).
 
 ### Data Flow
 
@@ -175,6 +179,7 @@ Blog-termux/
 │
 ├── js/                         # ES Modules (entry + business + tikz/ subsystem)
 │   ├── main.js                 #   Entry (import './app.js')
+│   ├── theme-boot.js           #   Anti-FOUC theme bootstrap (head, classic script, not an ES Module)
 │   ├── app.js                  #   Plugin host: boot, tab bar, hash routing, lifecycle, SW
 │   ├── core/plugin-host.js     #   Manifest validation + routing helpers (pure, Node-tested)
 │   ├── plugins/                #   One self-contained plugin per tab
@@ -200,7 +205,8 @@ Blog-termux/
 │   ├── mermaid-renderer.js      #   Mermaid chart renderer
 │   ├── md-viewer.js            #   Markdown rendering engine
 │   ├── tikz-renderer.js         #   TikZ → SVG entry (forwards to js/tikz/*)
-│   ├── *.test.mjs              #   Node suites (plugin host + contract, app smoke, sanitizer, models, tikz)
+│   ├── *.test.mjs              #   Node suites (plugin host + contract, app smoke, sanitizer, models,
+│   │                           #   tikz, md-viewer pure logic, utils, footnotes)
 │   └── tikz/                   #   TikZ → SVG engine (16 modules, split from a monolith)
 │       ├── render.js           #     Orchestration: prepareTikzBlocks / renderTikz
 │       ├── script.js           #     Preprocess, statement split, foreach / macro expansion
@@ -227,7 +233,7 @@ Blog-termux/
 │   ├── marked.min.js
 │   ├── katex.min.js + .css
 │   ├── auto-render.min.js
-│   ├── mermaid.min.js
+│   ├── mermaid.min.js          # 3.4MB — cached on first use, not precached by the SW
 │   └── github-markdown.min.css
 │
 ├── example/
@@ -237,12 +243,12 @@ Blog-termux/
 │
 ├── resume/                     # Self-contained resume sub-project
 │   ├── index.html
-│   ├── config.json
+│   ├── config.json             # Placeholder content — fill in before publishing
 │   ├── css/resume.css
 │   └── js/resume.js
 │
 └── .github/workflows/
-    ├── lint.yml                # PR/push gate: JS/CSS/Shell lint + node tests
+    ├── lint.yml                # PR/push gate: README sync + JS/CSS/Shell lint + node tests
     └── release.yml             # Tag release: lint + tests + build + package + Release
 ```
 
@@ -255,6 +261,7 @@ Blog-termux/
 | Module | Role | Dependencies | Key Implementation |
 |--------|------|-------------|-------------------|
 | `app.js` | Plugin host: tab bar/sections, routing, lifecycle, SW | `core/plugin-host.js`, `plugins/manifest.js`, `theme.js`, `lightbox.js` | Builds tabs from the manifest, imports each plugin **on first visit**, discards late activations, renders load/error states |
+| `theme-boot.js` | Anti-FOUC theme bootstrap | — | Classic (non-module) script executed synchronously in `<head>`: reads `localStorage`/`prefers-color-scheme` and sets the theme before the first paint, so the page never flashes light before turning dark |
 | `core/plugin-host.js` | Manifest + routing logic (pure) | — | `normalizeManifest` (id/file validation, freeze), `resolveInitialTab`, `stepTab`; Node-tested |
 | `plugins/manifest.js` | Ordered plugin registry | — | Add/remove one entry to plug/unplug a whole tab |
 | `plugins/*.js` | One file per tab | business module of that tab | `id` + `template()` + optional `init/onEnter/onLeave/hasData/load`; the only place tab markup lives |
@@ -274,7 +281,10 @@ Blog-termux/
 | `md-viewer.js` | Markdown renderer | `utils.js`, `sanitizer.js`, `footnotes.js`, `lightbox.js`, `katex-loader.js`, `constants.js`, `mermaid-renderer.js` | Full pipeline: footnotes → math → marked → sanitize → image paths → anchors → KaTeX |
 | `mermaid-renderer.js` | Mermaid chart renderer | `constants.js` | Lazy-loaded Mermaid → SVG, syntax error graceful degradation |
 | `tikz-renderer.js` | TikZ → SVG renderer (entry) | `tikz/*` (16 modules) | Zero-dependency client-side TikZ parser, supports nodes, edges with arrows, circles, rectangles, grids (corner endpoints, `step=N`, `\fill … grid`), Bézier curves, arc, function plots, `\foreach` loops (including `{a,b,...,z}` mid-dot step lists and string loop vars over `\coordinate` names), `\pgfmathsetmacro`, colors (`red!40!blue`), math labels via KaTeX, inline `node[...]` labels on draw/fill paths (`node[midway]` / `node[above right]` / `at (x,y)`), **relative positioning** (`below=of X` / `right=2.5cm of X` / `xshift` / `yshift`), **style definitions** (`X/.style={…}`), **node-anchor references** (`at (X.south west)`) and `$...$` coordinate arithmetic, min sizes (`minimum width/height`). Fixed scale: 1 TikZ unit = 32px. Logic split into `js/tikz/` for modularity |
-| `sw.js` | Service Worker | — | Cache-first (static), SWR (articles / images / HTML pages / fonts), Network-first (entry), Network-only (realtime, incl. `/api/summary` — reserved, no frontend caller yet) |
+| `sw.js` | Service Worker | — | Cache-first (static), SWR (articles / images / HTML pages / fonts), Network-first (entry), Network-only (realtime, incl. `/api/summary` — reserved, no frontend caller yet). The app shell (`/`, `index.html`, `config.json`, `css/`, all of `js/` incl. every plugin and `tikz/`, `lib/` except Mermaid, favicon) is precached on install; `/lib/mermaid.min.js` is **not** precached and is cached on first use by the cache-first fallback |
+| `md-viewer.test.mjs` | md-viewer pure-logic suite (`node`) | `md-viewer.js` | Math-block extraction (`$$` / `\[` / `\(`), code-fence protection, inline-math detection (`$5 and $10` false-positive guard), image-path resolution |
+| `utils.test.mjs` | utils suite (`node`) | `utils.js` | `escapeHtml`, `slugify`, `getSafeUrl` whitelist, `fetchIndexOrAutoindex` dual-source (index.json → autoindex fallback → `HTTP 404`) |
+| `footnotes.test.mjs` | footnotes suite (`node`) | `footnotes.js` | `[^id]` definitions → numbered backlinks, ordering, code-fence protection, undefined refs left untouched |
 
 ### Core Modules
 
@@ -318,6 +328,18 @@ Polls `GET /api/dashboard` every **30 seconds** with an **8-second AbortControll
 ```
 
 > `cpu.clusters` is optional (absent on systems without cpufreq/lscpu). Cluster names derived from `lscpu` Model name or `/proc/cpuinfo` CPU part → ARM Cortex/X map.
+
+**Collection cost.** `cron.sh` used to take about 7.9 s per run (roughly 26% of wall time on a
+phone); it now takes about 1.2 s. Device brand/model, Android and kernel versions, CPU model and
+the `lscpu` cluster-name map are cached in `${TMPDIR:-/tmp}/.cron_static_cache` (TTL 3600 s), the
+public IPv6 address has its own cache (TTL 300 s; the field stays `"-"` and nothing is cached when
+`curl` is missing or fails), battery and IPv6 are collected in the background in parallel, and CPU
+cluster aggregation, service scanning and JSON field cleaning no longer fork per item. The output
+schema is unchanged and dynamic metrics (CPU/memory/disk/battery/uptime/services) are still
+refreshed every run. Caches are updated with temp file + atomic `mv`, so concurrent cron runs are
+safe. The remaining time is dominated by the external `termux-battery-status` call (0.5-2.9 s in
+testing), so collapsing the two crontab lines into one per-minute run is a reasonable power-saving
+choice; the cost is that the dashboard may lag up to 60 s instead of 30 s.
 
 #### blog.js — Blog Reader
 
@@ -464,6 +486,10 @@ Add a `proxyApi` block to the same `config.json`:
 | `baseUrl` | CLIProxyAPI root ending in `/v1`, or a same-origin path such as `/proxy-api/v1` |
 | `apiKey` | Sent as an `Authorization: Bearer` header (CLIProxyAPI's CORS preflight allows it, so the key never appears in the URL or access logs) |
 
+> ⚠️ **`proxyApi.apiKey` is stored in plaintext and served as a static file.** Anyone who can open
+> the site can read `config.json` (browser devtools, `curl http://host/config.json`) and lift the
+> key. See [Security notes](#7-security-notes) below for the two supported mitigations.
+
 **Cross-device access is handled automatically.** When the page is opened from another device
 (say `http://otserver.local:7443`), the browser would resolve a configured `127.0.0.1` to *its own*
 machine and fail with `NetworkError`. The page therefore rewrites a loopback host
@@ -482,6 +508,63 @@ so an API on a different machine still works. Requires CLIProxyAPI to listen on 
 | Images | `Image/` | `index.json` → autoindex fallback |
 
 > `gen_index.sh` automatically skips `thumbnails/` and `archive/` directories. Run `bash gen_index.sh ~/Blog-termux` to build indexes, optionally add to cron: `*/5 * * * * bash ~/Blog-termux/gen_index.sh ~/Blog-termux`
+
+### 7. Security notes
+
+The bundled `example/Blog.conf` enables a Content-Security-Policy and gzip. Read this section before
+exposing the site.
+
+**CSP (`connect-src`) — must be edited on deploy.** The server block sends
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: https: http:; font-src 'self' data:;
+connect-src 'self' http://127.0.0.1:8317; object-src 'none';
+base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+```
+
+`http://127.0.0.1:8317` is a **placeholder**. Replace it with the real origin of your CLIProxyAPI
+(the scheme + host + port of `proxyApi.baseUrl`; a same-origin path such as `/proxy-api/v1` needs
+nothing extra). If you forget, the browser blocks every probe request and the "Models" tab fails
+with a CSP violation. Keep `style-src 'unsafe-inline'` — KaTeX, Mermaid and the TikZ engine write
+inline `style` attributes and would lose all styling without it. If you add `add_header` to a new
+location, repeat the full security-header set there: nginx discards inherited headers for that
+location.
+
+`img-src` allows `https: http:` on purpose: the HTML sanitizer already whitelists external
+http(s) image URLs, so restricting CSP to `'self'` would create a two-layer mismatch ("image
+passes the sanitizer but the browser blocks it"). To forbid external images (fewer tracking
+pixels), delete `https: http:` from `img-src`.
+
+**gzip is on.** `gzip on` with `gzip_types` for JS/CSS/JSON/SVG is already configured; the 3.4MB
+Mermaid bundle shrinks dramatically. If `nginx -t` reports `unknown directive: gzip`, your nginx
+was built without `ngx_http_gzip_module` — reinstall it instead of deleting the block.
+
+**`proxyApi.apiKey` is public.** `config.json` is a static file, so its key is visible to anyone
+who can load the site (it is only "hidden" from URLs and access logs, not from the client). Two
+workable options:
+
+1. **Keep it on a trusted network.** Serve the site only on a LAN / VPN, or put access control in
+   front of it (nginx `auth_basic`, an allowlist, or a reverse-proxy login). Treat the key as
+   low-privilege.
+2. **Inject the key at the reverse proxy.** Remove `apiKey` from `config.json` and have the proxy
+   add `Authorization: Bearer <key>` to `/proxy-api/` requests, forwarding to CLIProxyAPI. The key
+   then never ships to the browser.
+
+**Mermaid is cached on demand.** `/lib/mermaid.min.js` (3.4MB) is no longer precached on the first
+visit; the Service Worker fetches and caches it the first time an article actually contains a
+Mermaid block (cache-first from then on). Offline reading of already-rendered pages is unaffected.
+
+**`resume/` is a standalone sub-site.** `resume/index.html` is its own page (own CSS/JS/config), and
+`resume/config.json` ships with **placeholder content** (name, title, bio, social links, projects,
+contact). Fill it in before publishing, or leave it unpublished. It is served by the optional
+`example/resume.conf` server block and is not part of the SPA's Service Worker cache.
+
+**Known limitation: Mermaid + CSP.** The Mermaid bundle contains an expression-evaluation path
+(`(0,eval)`). Articles using advanced Mermaid directives that depend on it (for example
+`%%{init}%%`) will throw a CSP violation with the policy above. Adding `'unsafe-eval'` to
+`script-src` would make it work but noticeably weakens the policy — prefer rewriting the diagram
+syntax instead.
 
 ---
 
@@ -550,7 +633,9 @@ The project provides [`styleguide.md`](styleguide.md) defining complete code con
 npm install     # Install dev dependencies
 npm run lint    # JS/CSS/Shell code check (eslint js/ sw.js --ext .js,.mjs)
 npm run format  # Auto-format
-npm test        # plugin host + contract + app smoke + sanitizer + models + tikz
+npm test        # 11 Node suites: plugin host + contract + app smoke + sanitizer + models + tikz
+                #               + md-viewer + utils + footnotes
+                # (the suites are plain Node scripts; only lint/format need npm install)
 bash build.sh   # rebuild CSS + rewrite SW cache version (run before release)
 ```
 
@@ -566,7 +651,7 @@ bash build.sh   # rebuild CSS + rewrite SW cache version (run before release)
 
 | Workflow | Trigger | Checks |
 |----------|---------|--------|
-| `lint.yml` | PR / push to main | ESLint + Stylelint + ShellCheck **+ `npm test`** |
+| `lint.yml` | PR / push to main | Symlink guard + README.md/README_ZH.md sync (H2 headings + code fences) + ESLint + Stylelint + ShellCheck **+ `npm test`** |
 | `release.yml` | Tag push | Lint + tests (blocking) then build + package + release |
 
 ---
@@ -578,7 +663,7 @@ bash build.sh   # rebuild CSS + rewrite SW cache version (run before release)
 | 🔌 Zero backend | nginx autoindex + `DOMParser` fallback parsing |
 | 📦 Zero external deps | All libraries vendored in `lib/`, fully offline after first download |
 | 🔒 No root | `cron.sh` uses `/proc/stat` / `free` / `df` / `ps` / `getprop` |
-| 🛡️ Security | 5-layer HTML sanitizer + URL whitelist + `escapeHtml` on user content |
+| 🛡️ Security | 5-layer HTML sanitizer + URL whitelist + `escapeHtml` on user content; nginx CSP + gzip; API key injection documented for reverse-proxy deployments |
 | 📡 Offline | Service Worker 4 strategies: cache-first, SWR, network-first, network-only |
 | 🌙 Theming | CSS custom properties + `body.dark` toggle, system preference auto-detect |
 | 📱 Responsive | 4 breakpoints (1199px / 1023px / 639px / 400px), top tabs → bottom nav on mobile |
